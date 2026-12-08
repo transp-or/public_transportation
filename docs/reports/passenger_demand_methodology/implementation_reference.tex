@@ -1,0 +1,75 @@
+\section{Implementation cross-reference}
+\begingroup
+\small
+\raggedright
+This report is based on public source revision
+\code{385b315e7ff43689e3a0a8674fb9ff99b370d722}.
+Module paths below are relative to \path{src/public_transportation/};
+test and guide paths are relative to the repository root. The cited tests provide
+executable examples of the contracts. The report is based on a source review.
+
+\begin{description}
+\setlength{\itemsep}{2pt}
+\setlength{\parsep}{0pt}
+\item[User inputs and prepared inputs.]
+\path{docs/source/examples/direct_scheduled_case_template/README.md} and
+the adjacent \path{adapter.py} describe the template inputs and derive the
+template features. The API input contracts are
+\path{inference/gravity/features.py},
+\path{inference/gravity/objective.py}, and
+\path{inference/gravity/estimator.py}.
+\item[Feasibility and route probabilities.]
+\path{preprocessing/od_universe.py} and
+\path{preprocessing/structural_zeros/classification.py} define the
+scheduled feasibility and classification contracts.
+\path{assignment/dial_dp.py} implements the value recursion, link
+probabilities and flow loading; see \path{tests/assignment/test_dial_dp.py}.
+\item[Measurement operator.]
+\path{inference/direct_scheduled_temporal_builder.py} defines preparation
+and strict reuse, including the hierarchy specifications.
+\path{inference/temporal_assignment_blocks.py} implements the sparse
+operator; see \path{tests/gravity/test_direct_scheduled_gravity_validation.py}.
+The final estimation mapping is layer L7 of the prepared artifact hierarchy.
+The activation API defaults to reusing a matching artifact; callers can
+explicitly allow construction when that artifact is unavailable. The
+artifact binds canonical measurement rows and free OD columns in a fixed
+order. Changes to inputs such as the timetable, routing, or measurement
+projection can invalidate dependent layers. The numerical interface
+applies both \(A\) and its transpose to a vector.
+\item[Gravity generation.]
+\path{generate_gravity_demand} in \path{inference/gravity/demand.py} implements
+Equations~\eqref{eq:gravity}--\eqref{eq:utility}.
+\path{inference/gravity/specification.py} validates the supported scopes
+and expands the presets; \path{inference/gravity/parameters.py} implements
+the transformations, contrasts and penalties. See
+\path{tests/gravity/test_named_specifications.py} and
+\path{tests/gravity/test_time_dependent_production.py}.
+\item[Means and likelihood.]
+\path{inference/gravity/objective.py} implements
+Equations~\eqref{eq:mean} and~\eqref{eq:objective};
+\path{measurement/likelihood_jax.py} implements the count terms.
+For optional channels see \path{inference/gravity/aggregate_channel.py}
+and \path{inference/gravity/likelihoods.py}. Tests include
+\path{tests/gravity/test_additive_measurements.py},
+\path{tests/gravity/test_journey_latent_measurement.py}, and
+\path{tests/gravity/test_phase5_integration.py}.
+\item[Optimization and assessment.]
+\path{scaled_gradient_inf_norm} in \path{inference/gravity/estimator.py} implements
+Equation~\eqref{eq:convergence}.
+\path{inference/gravity/validation.py},
+\path{inference/gravity/holdout.py}, and
+\path{inference/gravity/identifiability.py} implement the distinct
+assessment paths. See \path{tests/gravity/test_phase3_estimator.py},
+\path{tests/gravity/test_phase8_holdout.py}, and
+\path{tests/gravity/test_identifiability.py}.
+\item[Output tables and viewer products.]
+\path{inference/gravity/estimator.py} defines \code{GravityEstimationResult}.
+\path{inference/gravity/reporting.py} defines the user-facing report files.
+\path{inference/gravity/viewer_bundle.py} and
+\path{inference/gravity/viewer_query_service.py} define the bundle and
+conditional viewer outputs. See \path{tests/gravity/test_reporting.py}
+and \path{tests/gravity/test_viewer_bundle.py}.
+\end{description}
+
+\par
+\endgroup

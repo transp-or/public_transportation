@@ -14,8 +14,12 @@ from pathlib import Path
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-VIEWER_HTML = Path("tools/gravity_viewer/index.html")
+VIEWER_ASSETS = Path("src/public_transportation/inference/gravity/viewer_assets")
+VIEWER_HTML = VIEWER_ASSETS / "index.html"
 VIEWER_HISTORY_PATHS = (
+    VIEWER_HTML.as_posix(),
+    (VIEWER_ASSETS / "viewer.js").as_posix(),
+    # Keep the earlier paths so uncommitted moves retain the last committed date.
     "tools/gravity_viewer/index.html",
     "tools/gravity_viewer/viewer.js",
 )

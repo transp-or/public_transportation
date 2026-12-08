@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from benchmarks.benchmark_sharded_gravity_operator import _problem
+from tests.benchmark_support.benchmark_sharded_gravity_operator import _problem
 from public_transportation.inference.gravity import gravity_value_and_gradient_adjoint
 from public_transportation.inference.parallel_exact_gate import (
     assess_parallel_exact_gate,
@@ -100,7 +100,7 @@ def test_parallel_exact_adapter_matches_complete_gravity_objective_and_gradient(
 def test_committed_public_gate_retains_existing_backend():
     path = (
         Path(__file__).resolve().parents[2]
-        / "benchmarks/parallel_exact_gate_public.json"
+        / "tests/benchmark_support/data/parallel_exact_gate_public.json"
     )
     report = json.loads(path.read_text(encoding="utf-8"))
     gate = report["promotion_gate"]

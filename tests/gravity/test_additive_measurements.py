@@ -320,6 +320,7 @@ def test_boundary_artifact_round_trip_and_fingerprint_validation(tmp_path):
         )
 
 
+@jax.enable_x64()
 def test_joint_layout_runs_through_checkpointed_estimator(tmp_path):
     problem = _problem()
     compact = CompactODAssignmentLayout(

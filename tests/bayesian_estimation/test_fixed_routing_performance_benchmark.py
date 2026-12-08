@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from benchmarks.benchmark_fixed_routing_performance import run_benchmark
+from tests.benchmark_support.benchmark_fixed_routing_performance import run_benchmark
 
 
 @pytest.fixture(scope="module")

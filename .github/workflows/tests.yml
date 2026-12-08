@@ -1,0 +1,61 @@
+name: Tests
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  tox:
+    name: Tox (${{ matrix.runner }}, Python ${{ matrix.interpreter.python }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15, windows-2025]
+        interpreter:
+          - {python: '3.12', tox: py312}
+          - {python: '3.13', tox: py313}
+          - {python: '3.14', tox: py314}
+          - {python: '3.15', tox: py315}
+
+    steps:
+      - name: Preserve fixture line endings on Windows
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.interpreter.python }}
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Prepare the viewer credit from Git history
+        run: python tools/gravity_viewer/build.py
+
+      - name: Install tox
+        run: python -m pip install tox==4.61.4
+
+      - name: Run tox, including Parquet and acceptance tests
+        env:
+          RUN_GENEVA_GRAVITY_ACCEPTANCE: '1'
+          RUN_FROZEN_ESTIMATION_ACCEPTANCE: '1'
+          RUN_GENEVA_STRUCTURAL_ZERO_ACCEPTANCE: '1'
+        run: >-
+          python -m tox -e ${{ matrix.interpreter.tox }}
+          -x "tox.skip_missing_interpreters=false"
+          -x "testenv.extras=dev,parquet"
+          -x "testenv.pass_env+=RUN_GENEVA_GRAVITY_ACCEPTANCE,RUN_FROZEN_ESTIMATION_ACCEPTANCE,RUN_GENEVA_STRUCTURAL_ZERO_ACCEPTANCE"

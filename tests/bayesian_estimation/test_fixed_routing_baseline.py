@@ -8,10 +8,10 @@ from pathlib import Path
 import jax
 import numpy as np
 
-from benchmarks.benchmark_fixed_routing_baseline import build_baseline_setup
+from tests.benchmark_support.benchmark_fixed_routing_baseline import build_baseline_setup
 
 ROOT = Path(__file__).resolve().parents[2]
-REFERENCE = ROOT / "benchmarks/fixed_routing_baseline.npz"
+REFERENCE = ROOT / "tests/benchmark_support/data/fixed_routing_baseline.npz"
 
 
 def test_simple_example_02_matches_fixed_routing_reference() -> None:

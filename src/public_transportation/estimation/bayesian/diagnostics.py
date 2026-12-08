@@ -40,7 +40,8 @@ def compute_optimization_diagnostics(
     convergence_rtol:
         Relative tolerance used in a simple convergence heuristic.
     oscillation_ratio_threshold:
-        Threshold on recent std / |recent mean| used to flag oscillations.
+        Threshold on the recent standard deviation divided by the absolute
+        recent mean, used to flag oscillations.
 
     Returns
     -------

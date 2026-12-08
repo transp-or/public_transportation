@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from benchmarks.benchmark_sharded_gravity_operator import run_benchmark
+from tests.benchmark_support.benchmark_sharded_gravity_operator import run_benchmark
 
 
 def test_sharded_gravity_benchmark_is_bounded_and_reports_all_products():

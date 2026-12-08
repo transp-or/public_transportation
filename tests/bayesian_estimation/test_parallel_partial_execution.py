@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pytest
 
-from benchmarks.benchmark_sharded_gravity_operator import _inputs, _layout
+from tests.benchmark_support.benchmark_sharded_gravity_operator import _inputs, _layout
 from public_transportation.inference.parallel_partial_execution import (
     PartialExecutionBatch,
     PartialExecutionPlan,

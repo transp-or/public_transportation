@@ -814,9 +814,8 @@ def _is_loopback_origin(origin: str) -> bool:
 
 
 def _default_viewer_directory() -> Path:
-    """Find the static viewer assets in a public_transportation checkout."""
-    repository_root = Path(__file__).resolve().parents[4]
-    return repository_root / "tools" / "gravity_viewer"
+    """Locate the viewer assets beside this module, including in a pip install."""
+    return Path(__file__).resolve().with_name("viewer_assets")
 
 
 def _route_path_query_factory(specification: str) -> Callable[[GravityViewerQueryService], RouteChoicePathQuery]:
@@ -844,7 +843,7 @@ def main(argv: list[str] | None = None) -> int:
         "--viewer-directory",
         type=Path,
         default=None,
-        help="static viewer asset directory (defaults to tools/gravity_viewer in this checkout)",
+        help="override the static viewer directory bundled with the installed package",
     )
     parser.add_argument("--bundle", required=True, type=Path, help="viewer bundle directory")
     parser.add_argument("--fit-manifest", required=True, type=Path, help="persisted fit manifest")
@@ -877,10 +876,18 @@ def main(argv: list[str] | None = None) -> int:
         if args.viewer_directory is not None
         else _default_viewer_directory()
     )
-    if not viewer_directory.is_dir() or not (viewer_directory / "index.html").is_file():
+    required_assets = (
+        ("index.html", "viewer.js")
+        if args.viewer_directory is None
+        else ("index.html",)
+    )
+    missing_assets = [
+        name for name in required_assets if not (viewer_directory / name).is_file()
+    ]
+    if missing_assets:
         parser.error(
-            f"viewer assets were not found in {viewer_directory}; "
-            "pass --viewer-directory pointing to tools/gravity_viewer."
+            f"viewer assets missing from {viewer_directory}: {', '.join(missing_assets)}; "
+            "reinstall public_transportation or pass --viewer-directory with viewer assets."
         )
     print("Preparing the local gravity viewer service.", file=sys.stderr, flush=True)
     progress_display = _StartupProgressDisplay()

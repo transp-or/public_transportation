@@ -6,6 +6,7 @@ from dataclasses import asdict, replace
 from enum import Enum
 from pathlib import Path
 
+import jax
 import numpy as np
 import pytest
 
@@ -664,6 +665,7 @@ def test_raw_od_precision_policy_is_shared_by_query_and_bundle_validation(tmp_pa
         ),
     ],
 )
+@jax.enable_x64()
 def test_query_scale_contracts_create_descriptors_and_close_modeled_rows(
     tmp_path,
     scale_contract,

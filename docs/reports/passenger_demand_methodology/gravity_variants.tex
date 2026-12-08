@@ -1,0 +1,156 @@
+\section{Conditional-gravity demand and supported variants}
+\label{sec:gravity}
+
+\subsection{Production and destination shares}
+The gravity model answers two questions for each origin--departure
+group \(g\): how many free journeys \(Q_g(\eta)\) leave, and what
+share \(p_{j\mid g}(\eta)\) goes to each feasible destination?
+In the toy example, \(Q_g=120\) journeys are available for \(D_1\)
+and \(D_2\). A change in production changes the total; a change in
+the relative attractiveness of the two destinations changes the split.
+
+Let \(\U_g\subseteq\U\) be the feasible free cells in group \(g\).
+The model computes a utility \(u_j(\eta)\), a score for choosing
+cell \(j\)'s destination. The \emph{softmax} converts these scores
+into shares by dividing each exponentiated score by their sum.
+Production starts from the reference volume \(Q_g^{(0)}\) and is
+multiplied by \(\exp m_g(\eta)\), where \(m_g(\eta)\) is the logarithm
+of the multiplier. For \(j\in\U_g\),
+\begin{equation}
+ x_j(\eta)=Q_g(\eta)\,p_{j\mid g}(\eta),\qquad
+ p_{j\mid g}(\eta)=\frac{\exp u_j(\eta)}{\sum_{i\in\U_g}\exp u_i(\eta)},
+ \qquad Q_g(\eta)=Q_g^{(0)}\exp m_g(\eta).
+ \label{eq:gravity}
+\end{equation}
+For numerical stability the implementation subtracts the group's
+maximum utility before exponentiating; this preserves the shares.
+The generated flows sum to \(Q_g\) on a supported
+group; fixed-positive flows enter through the offset in
+Equation~\eqref{eq:assignment}. In the minimal model \(m_g=0\).
+The reference exposure \(Q_g^{(0)}\) is a supplied one-dimensional
+origin-time total or the constant one under unit exposure. With unit
+exposure the production terms set the fitted volume.
+
+\subsection{Which parts of the model can change?}
+Travel time, transfers, and initial waiting can enter utility as
+penalties. Their coefficients \(\beta_{T,j},\beta_{K,j},\beta_{W,j}\)
+set how strongly those features change the score. The log of the
+baseline attractiveness, \(\log\alpha_j\), raises the utility for
+destinations with larger baseline weights. Let \(\delta_j(\eta)\)
+collect the additional attractiveness and temporal effects enabled by
+the specification \(\mathcal S\). Then
+\begin{equation}
+ u_j(\eta)=
+ -\beta_{T,j}(\eta)\frac{T_j}{s_T}
+ -\beta_{K,j}(\eta)K_j
+ -\beta_{W,j}(\eta)W_j+\log\alpha_j+\delta_j(\eta).
+ \label{eq:utility}
+\end{equation}
+The waiting term is included when active, using \(W_j\).
+The minimal variant uses the journey-time and transfer terms and
+\(\log\alpha_j\), where \(\alpha_j>0\).
+
+A \emph{grouped effect} shares a coefficient across cells with the
+same label, such as an origin zone (a category of origin stops) or a
+time period. For example, a destination-zone effect gives destinations
+in the same zone a common addition to utility. The package supports
+different groupings on the production and destination sides:
+\begin{description}
+\item[Production.] Fixed exposure may be used directly, or adjusted by
+global, spatial, and time-dependent log multipliers. A cell's labels
+select the production effects that apply to it: for example, its origin
+and time labels can select an origin-zone effect and a period effect.
+Each effect contributes on the log scale. Let \(\mathcal J_g\) be the
+set of all cell feature rows in group \(g\), and let \(b_j(\eta)\)
+be the contribution selected for cell \(j\) by one such effect. The
+package averages these contributions to obtain a group-level effect:
+\(|\mathcal J_g|^{-1}\sum_{j\in\mathcal J_g}b_j(\eta)\).
+One specification adds the average deviation to a common log multiplier
+for the whole network. A specification with several production terms
+sums their group averages to obtain \(m_g(\eta)\).
+The production average uses \(\mathcal J_g\); the destination softmax
+uses its feasible subset \(\U_g\).
+\item[Destination utility.] The coefficients on time, transfers, and waiting
+may be fixed or fitted and, for the groupings allowed by the
+specification, shared across cells. A fitted
+positive coefficient can be obtained by applying
+\(\log(1+\exp a)\) to a raw optimizer coordinate \(a\) and adding a
+small positive floor. Optional initial waiting time
+adds \(-\beta_{W,j}W_j\) and requires the corresponding feature.
+Attractiveness adjustments enter additively on the utility scale, with
+supported groupings including destination, destination zone, and
+destination-by-period effects. The explicit temporal component can add a
+utility term; a legacy time-period parameterization multiplies
+the journey-time coefficient by an exponentiated period effect.
+\end{description}
+An \emph{interaction} lets an effect vary jointly with two categories:
+a zone-by-period interaction, for example, can give the same zone
+different effects in different periods. Its two indices locate a cell
+in the interaction table. Some components, such as the temporal
+component, also support smooth-basis effects: a supplied set of
+functions of time whose fitted weighted sum forms the effect.
+Each categorical effect uses a label aligned to the cell feature row,
+and each smooth effect uses the supplied basis values for that row.
+The production and destination terms that can be combined in a named
+specification use the scalar or categorical effects described above.
+The count likelihood, scales, and additive measurement responses
+enter the observation and estimation equations in
+Section~\ref{sec:observation}.
+
+\subsection{Constraints, penalties, and interpretability}
+Destination shares depend on differences in scores. Adding the same
+constant to every destination in an origin--departure group multiplies
+both the numerator and the denominator of the softmax by the same
+factor. A shared effect on the production side can change the group's
+total volume.
+
+A \emph{reference constraint} sets one category's effect to zero,
+so other effects are contrasts with that reference. The toy fit uses
+\(D_2\) as the reference and estimates \(D_1\)'s relative utility.
+A \emph{sum-zero constraint} centers the effects over the categories.
+For a two-way interaction, \emph{two-way centering} sets the sum of
+each row and the sum of each column in the interaction table to zero.
+For example, a centered zone-by-period interaction represents the joint
+effect after accounting for the separate zone and period effects.
+
+A \emph{ridge penalty} adds a weighted sum of squared effects to the
+objective, favoring smaller effects when the counts give weak
+information. The implementation requires it for certain
+high-dimensional production terms. In a global-plus-deviation
+production component, the penalty sums the squared deviations and the
+global multiplier enters the production equation directly.
+These modeling choices and the count evidence both influence the
+estimated OD volumes; richer variants can be compared using count fit,
+grouped predictive performance, and sensitivity of the OD estimates.
+
+\subsection{Named presets}
+A \emph{preset} is a named combination of production and destination
+effects that the package expands into a full specification. Each
+uses Equation~\eqref{eq:gravity}. In the table, additional destination
+effects are additions to utility in Equation~\eqref{eq:utility};
+the attractiveness contributions act on the log scale.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lXX@{}}
+\toprule
+Preset & Production & Destination utility \\
+\midrule
+\code{minimal_fixed} & Supplied origin-time totals, unchanged & Baseline \\
+\code{time_regime} & Supplied origin-time totals and a fitted global
+log multiplier & Baseline \\
+\code{zone} & Global and origin-zone log effects & Baseline plus destination-zone effect \\
+\code{zone_time} & Global, origin-zone, period, and origin-zone-by-period
+log effects & Baseline plus destination-zone and destination-zone-by-period effects \\
+\code{origin_time_full} & Global and origin-time log effects &
+Baseline plus destination-zone effect \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The last three default to unit exposure in the preset factory and can
+also accept supplied origin-time totals. Their grouped terms use the
+factory's configured ridge strength where attached. The zone-time
+interaction terms use two-way centering. The \code{time_regime} preset adds a global production multiplier;
+time-varying coefficients require explicitly declared time effects.
+Use the expanded specification for interpretation and reproduction.

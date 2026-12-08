@@ -104,6 +104,25 @@ class MeasurementOperatorMetrics:
 
 @dataclass(frozen=True, slots=True)
 class FixedRoutingMeasurementOperator:
+    """Explicit linear response from free OD demand to raw measurements.
+
+    :param matrix: Dense or BCOO matrix of shape
+        ``(num_measurements, num_free_od)``. Rows follow the aggregation
+        specification. Columns follow the free subset in compact OD order,
+        or the prepared OD order when no compact layout is supplied.
+        Entries give raw measurement events per unit of OD demand.
+    :param fixed_measurement_offset: Raw measurement flow from fixed demand,
+        shape ``(num_measurements,)``. Add it separately to the forward
+        product; the product and its transpose do not incorporate this offset.
+    :param num_active_od: Number of routed cells, including fixed active cells.
+    :param num_free_od: Number of estimated cells represented by columns.
+    :param num_measurements: Number of count channels represented by rows.
+
+    The operator records assignment, graph, mapping and layout fingerprints.
+    Reuse it only for those compatible inputs. Observation scales and
+    likelihood floors are applied in the measurement model.
+    """
+
     matrix: Array | jsparse.BCOO
     fixed_measurement_offset: Array
     representation: OperatorRepresentation
@@ -316,7 +335,26 @@ def prepare_fixed_routing_measurement_operator(
     zero_tolerance: float = 0.0,
     progress: Callable[[dict[str, object]], None] | None = None,
 ) -> FixedRoutingMeasurementOperator:
-    """Construct an operator with one compiled fused, padded chunk kernel."""
+    """Build a reusable measurement response for one fixed route-choice state.
+
+    :param inputs: JAX assignment inputs whose active OD order defines
+        the response columns before fixed cells are separated.
+    :param routing: Prepared route probabilities for exactly those inputs.
+    :param spec: Aggregation from graph link indices to measurement rows.
+    :param assignment_fingerprint: Identity of the assignment used to build
+        and validate the response.
+    :param compact_layout: Optional active/free/fixed OD binding. Without it,
+        all prepared OD cells are treated as free.
+    :param od_layout_fingerprint: Optional identity of the source OD layout.
+    :param representation: ``dense`` for a dense matrix or ``bcoo`` for sparse storage.
+    :param chunk_size: Positive number of OD columns processed per kernel chunk.
+    :param zero_tolerance: Set free-column coefficients with magnitude at or
+        below this nonnegative threshold to zero. Positive thresholds can
+        change the resulting response.
+    :param progress: Optional callback receiving construction progress dictionaries.
+    :return: An explicit operator with a separate fixed-demand offset.
+    :raises ValueError: If routing, layout, dimensions, or build options are incompatible.
+    """
     validate_fixed_routing_compatibility(inputs=inputs, routing=routing)
     if representation not in ("dense", "bcoo"):
         raise ValueError("representation must be 'dense' or 'bcoo'.")
@@ -637,7 +675,11 @@ def validate_fixed_routing_measurement_operator(
 def save_fixed_routing_measurement_operator(
     operator: FixedRoutingMeasurementOperator, path: Path
 ) -> None:
-    """Atomically persist an operator and its complete provenance."""
+    """Write the operator arrays and provenance to a compressed NumPy archive.
+
+    The given path is published atomically, replacing any previous file at
+    that path. Parent directories are created as needed.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     metadata = {
@@ -689,6 +731,13 @@ def save_fixed_routing_measurement_operator(
 def load_fixed_routing_measurement_operator(
     path: Path,
 ) -> FixedRoutingMeasurementOperator:
+    """Read a dense or sparse fixed-routing NumPy archive.
+
+    The loader checks the stored schema and numerical payload, and restores
+    the recorded provenance. It does not compare it with a new scenario,
+    aggregation specification, or fit; callers must check that identity
+    before reusing the operator in another workflow.
+    """
     start = perf_counter()
     with np.load(Path(path), allow_pickle=False) as archive:
         metadata = json.loads(str(archive["metadata"]))

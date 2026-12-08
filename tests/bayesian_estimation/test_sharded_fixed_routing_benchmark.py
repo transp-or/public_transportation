@@ -7,7 +7,7 @@ from pathlib import Path
 def test_sharded_fixed_routing_benchmark_records_structural_invariants():
     root = Path(__file__).resolve().parents[2]
     report = json.loads(
-        (root / "benchmarks/sharded_fixed_routing.json").read_text(encoding="utf-8")
+        (root / "tests/benchmark_support/data/sharded_fixed_routing.json").read_text(encoding="utf-8")
     )
 
     assert report["destination_groups"] > 1

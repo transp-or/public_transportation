@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import jax
 import numpy as np
 import pytest
 
@@ -119,6 +120,7 @@ def test_effort_targets_support_not_shard_count():
     )
 
 
+@jax.enable_x64()
 def test_effort_100_matches_existing_exact_adjoint_contract():
     item = problem()
     raw = np.asarray((0.2, -0.1, 1.0))
@@ -152,6 +154,7 @@ def test_effort_100_matches_existing_exact_adjoint_contract():
     assert result.quality.measurement_coverage_fraction == 1.0
 
 
+@jax.enable_x64()
 def test_progressive_rejects_wrong_context_and_requires_low_effort_products():
     item = problem()
     with pytest.raises(ValueError, match="identities differ"):

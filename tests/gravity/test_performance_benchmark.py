@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from benchmarks.benchmark_gravity_performance import run_benchmark
+from tests.benchmark_support.benchmark_gravity_performance import run_benchmark
 
 
 @pytest.fixture(scope="module")

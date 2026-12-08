@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-REPORT = ROOT / "benchmarks/geneva_fixed_routing_performance.json"
+REPORT = ROOT / "tests/benchmark_support/data/geneva_fixed_routing_performance.json"
 
 
 def test_committed_geneva_fixed_routing_benchmark_is_equivalent():

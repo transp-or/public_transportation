@@ -1,0 +1,3 @@
+# The preprocessing script verifies the exact input bytes.
+*.csv -text
+gtfs/*.txt -text

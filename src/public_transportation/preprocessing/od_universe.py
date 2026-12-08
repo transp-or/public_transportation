@@ -20,7 +20,6 @@ import importlib.metadata
 import json
 import math
 import os
-import platform
 import signal
 import tempfile
 import time
@@ -32,6 +31,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Literal, Mapping, Sequence
 
+from public_transportation._memory import optional_peak_rss_bytes as _memory_bytes
 from public_transportation.domain import Scenario
 from public_transportation.inference.checkpoint_policy import (
     CheckpointPolicy,
@@ -360,16 +360,6 @@ def _atomic_jsonl(
         except FileNotFoundError:
             pass
     return digest.hexdigest()
-
-
-def _memory_bytes() -> int | None:
-    try:
-        import resource
-
-        value = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-        return value if platform.system() == "Darwin" else value * 1024
-    except (ImportError, OSError, ValueError):
-        return None
 
 
 def _semantic_checksum(rows: Iterable[Mapping[str, object]]) -> str:

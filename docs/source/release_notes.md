@@ -1,6 +1,47 @@
 # Release notes
 
-## Provenance-aware measurement residual analysis
+## 1.0.0
+
+This release documents and packages the workflow for preparing scheduled
+transit data, estimating origin–destination demand from passenger counts, and
+validating and inspecting the resulting estimates.
+
+- **Estimation.** Fit scheduled, fixed-routing gravity models with Poisson or
+  negative-binomial count likelihoods. Reuse the sparse linear measurement
+  mapping across compatible fits, including models with fixed OD cells.
+  Biogeme TR-BFGS is the default gravity optimizer; SciPy L-BFGS-B remains
+  available.
+- **Validation.** Inspect observed and modeled counts, residuals and
+  likelihood-based fit metrics. Grouped holdout re-estimation and local
+  identifiability diagnostics help distinguish predictive count fit from
+  the reliability of individual OD estimates.
+- **Viewer.** Standard pip installations include the HTML and JavaScript.
+  The local viewer service serves both the page and the on-demand queries.
+  Explore departure-time demand, inspect the OD contributors to measured
+  rows using the saved sparse mapping, and highlight modeled paths when a
+  compatible prepared route-choice source is available.
+- **Documentation.** The Sphinx site includes a quick start, user guides
+  and a curated API reference. The methodology report includes a runnable
+  fit, and the public Geneva tram walkthrough covers data preparation, model
+  comparison, validation and viewer use.
+
+### Compatibility
+
+- Python 3.12–3.15 is supported; JAX and jaxlib are pinned to 0.12.1.
+  Installation requires a compatible jaxlib distribution for the platform.
+- Existing bundles, mappings, and checkpoints remain subject to their
+  format, revision, identity, and integrity checks. Use the
+  [viewer guide](guides/gravity_viewer_guide.md) to check bundle compatibility
+  before reusing an older bundle.
+- The experimental all-OD post-fit route-flow and OD-to-section exports are
+  outside the 1.0.0 API. Measured-row OD contributions remain available in
+  both query directions when supported by the supplied mapping.
+
+## Development history
+
+The following entries preserve the detailed development record.
+
+### Provenance-aware measurement residual analysis
 
 - Added fit-integrated observed-versus-modelled diagnostics with explicit raw,
   relative, Pearson, and Poisson/negative-binomial deviance residual
@@ -14,7 +55,7 @@
   a provenance manifest. The analysis never modifies data, fitted parameters,
   calibration masks, or routing artifacts and explicitly remains in-sample.
 
-## Desired-departure response averaging
+### Desired-departure response averaging
 
 - Added supply-independent uniform-midpoint sampling of desired passenger
   departure times, completed-journey feasibility conditioning, deterministic
@@ -24,7 +65,7 @@
   invalidation. The legacy one-representative-departure mode remains available
   only as an explicitly low-fidelity comparison.
 
-## Composable reduced-dimensional demand family
+### Composable reduced-dimensional demand family
 
 - Added a resolved specification with independently selectable production,
   attraction, impedance, low-rank interaction, and Poisson/NB/ZIP/ZINB blocks;
@@ -32,7 +73,7 @@
   and evidence-versus-assumption diagnostics. The former minimal gravity API
   remains available as the reproducibility baseline.
 
-## Reduced-OD numerical and model-admission hardening
+### Reduced-OD numerical and model-admission hardening
 
 - Likelihood comparison now accepts separate Poisson and negative-binomial fit
   configurations, resolves optional named bounds against canonical raw
@@ -65,7 +106,7 @@
   API. A public benchmark documents improving accuracy but no speed advantage
   on a small dense problem, where fixed dispatch overhead dominates.
 
-## Unreleased
+### Measurement models and execution diagnostics
 
 - Added an optional journey-level latent-class measurement equation for
   aggregate boarding/alighting counts. Independent journey classes are

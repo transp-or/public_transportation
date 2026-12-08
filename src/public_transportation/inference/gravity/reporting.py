@@ -496,7 +496,13 @@ def _validate_restored_result(
 
 @dataclass(frozen=True, slots=True)
 class GravityDetailedReport:
-    """Summary and paths produced by :func:`write_gravity_detailed_report`."""
+    """Written report paths, count diagnostics, and optional OD identifiability.
+
+    ``files`` maps report filenames to their paths. Use
+    ``report_fingerprint`` to identify the report independently of its
+    output location. OD counts separate estimated cells from fixed cells;
+    structural zeros are a subset of fixed cells.
+    """
 
     schema_version: int
     report_fingerprint: str
@@ -1311,9 +1317,37 @@ def write_gravity_detailed_report(
 ) -> GravityDetailedReport:
     """Write CSV, JSON, Markdown, and executive reports for a gravity fit.
 
-    The function consumes persisted fit and prediction vectors. It does not
-    activate an assignment operator, rerun an optimizer, or change the
-    objective function.
+    :param result: Fit result whose parameters, predictions and specification
+        are being reported.
+    :param observations: Count vector aligned to the fit's measurement rows.
+    :param predicted_measurements: Aligned modeled means, checked against
+        those saved in the fit.
+    :param od_layout: Full OD layout, defining report row order and
+        distinguishing estimated, fixed-positive and fixed-zero demand.
+    :param metadata: Optional measurement labels used for grouping and diagnostics.
+    :param likelihood: Fitted count likelihood; used to interpret the saved
+        predictions and, for negative binomial, the fitted dispersion.
+    :param output_directory: Directory in which to write the report files.
+    :param adequacy_config: Residual thresholds for descriptive count diagnostics.
+    :param provenance: Optional source identities, consistent with the fit.
+    :param expected_provenance: When supplied, requires matching
+        fit/report provenance fields.
+    :param identifiability: Optional OD diagnostics for the same fitted
+        model and layout.
+    :param require_identifiability: Reject the request if those diagnostics
+        were not supplied.
+    :param force: Allow replacement of existing report files.
+    :return: Paths and summaries for the written report.
+    :raises FileExistsError: If report files already exist and replacement
+        was not requested.
+    :raises ValueError: If the predictions, layout, or provenance are inconsistent.
+
+    Core outputs are parameter, full OD, prediction and residual tables
+    plus JSON and Markdown summaries. Residual audit availability is recorded
+    in the report. The extra measurement-contribution table is written when
+    the result provides the required additive components; it is not a table
+    of individual OD contributions. The writer does not rerun assignment or
+    optimization.
     """
     observed = np.asarray(observations, dtype=np.float64)
     if observed.ndim != 1:
@@ -1626,6 +1660,26 @@ def write_persisted_gravity_detailed_report(
     This entry point deliberately does not load a case context, scenario,
     routing operator, or cache.  All identity and prediction checks complete
     before the lower-level writer is allowed to create the output directory.
+
+    :param fit_manifest: Completed fit manifest with a serialized ``result``
+        and source provenance.
+    :param validation_manifest: Completed validation manifest with saved
+        predictions in the same order and matching fit, specification,
+        and assignment provenance.
+    :param observations: Aligned measured counts; a manifest does not
+        replace this argument.
+    :param od_layout: Original full OD parameter layout, with the
+        fingerprint recorded in both manifests.
+    :param metadata: Optional metadata in measurement row order.
+    :param likelihood: Fitted count likelihood.
+    :param output_directory: Destination for the tables and summaries.
+    :param adequacy_config: Optional override of the diagnostic thresholds.
+    :param identifiability: Optional OD diagnostics from the same fit.
+    :param require_identifiability: Require those diagnostics to be supplied.
+    :param force: Allow replacement of existing report files.
+    :return: The same report artifacts as the in-memory writer.
+    :raises ValueError: If a manifest is incomplete or identities,
+        prediction vectors, or dimensions disagree.
     """
     if not isinstance(fit_manifest, Mapping):
         raise TypeError("fit_manifest must be a mapping.")

@@ -44,7 +44,7 @@ def make_blackbox_model(
 
     Model form
     ----------
-    We introduce a latent site for autoguides:
+    We introduce a latent site for autoguides::
 
         theta ~ Normal(0, I)
 
@@ -52,28 +52,21 @@ def make_blackbox_model(
 
     Two modes exist:
 
-    1) Efficiency-first (default): `use_base_normal_correction=False`
-       We set:
-           factor = loglik(theta,data) + logprior(theta)
+    1. With ``use_base_normal_correction=False`` (the default), the factor
+       is ``loglik(theta, data) + logprior(theta)``. The latent site's
+       standard normal density also enters the target. For a desired prior
+       density ``p``, pass ``log p(theta) - log Normal(theta; 0, I)`` as
+       ``logprior(theta)``.
+    2. With ``use_base_normal_correction=True``, the factor also subtracts
+       the latent site's log density. Pass ``log p(theta)`` directly.
 
-       In this case, the implied target is proportional to:
-           Normal(theta;0,I) * exp(loglik + logprior)
-
-       Recommended practice: define
-           logprior(theta) = log p(theta) - log Normal(theta;0,I)
-       so that the target becomes exactly exp(loglik + log p(theta)).
-
-    2) Exact-prior mode: `use_base_normal_correction=True`
-       We set:
-           factor = loglik(theta,data) + logprior(theta) - log Normal(theta;0,I)
-
-       In this case, if you provide logprior(theta) = log p(theta), then the target is
-       exactly proportional to exp(loglik + log p(theta)).
+    Both choices give a target proportional to ``exp(loglik + log p(theta))``
+    when the corresponding prior convention is used.
 
     :param dim: Dimension of theta.
     :param loglik: JAX-compatible log-likelihood. Signature: loglik(theta, data) -> scalar.
     :param logprior: JAX-compatible log-prior. Signature: logprior(theta) -> scalar.
-        Interpretation depends on `use_base_normal_correction` (see above).
+        Interpretation depends on ``use_base_normal_correction`` (see above).
     :param data: User data passed to loglik. Should be a JAX PyTree for best performance.
     :param use_base_normal_correction: If True, subtract log N(theta;0,I) inside the model,
         allowing logprior to be the absolute log prior log p(theta).

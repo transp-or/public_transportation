@@ -372,7 +372,19 @@ def load_or_prepare_assignment(
     policy: AssignmentCachePolicy = "auto",
     timetable_index: Any | None = None,
 ) -> Any:
-    """Load, build, refresh, or read an explicit assignment cache artifact."""
+    """Return assignment artifacts using a cache tied to the scenario and configuration.
+
+    :param scenario: Scenario whose timetable and OD coordinates define
+        the assignment problem.
+    :param config: Assignment configuration for building and validating the cache.
+    :param cache_directory: Root directory for fingerprint-keyed artifacts.
+    :param policy: ``auto`` reuses a valid artifact or builds one;
+        ``refresh`` rebuilds; ``readonly`` requires a valid artifact;
+        ``off`` builds without using the cache.
+    :param timetable_index: Optional canonical timetable index for the scenario.
+    :return: Prepared assignment artifacts, including cache metrics and
+        provenance when caching is enabled.
+    """
     if policy not in ("off", "auto", "refresh", "readonly"):
         raise ValueError("Assignment cache policy must be off, auto, refresh, or readonly.")
     from .assign import _prepare_assignment_uncached

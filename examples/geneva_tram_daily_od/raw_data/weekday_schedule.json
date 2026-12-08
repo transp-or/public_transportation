@@ -1,0 +1,123 @@
+{
+  "archive_sha256": "c6f06bdad9f20349ed08b45daf2ff6114f116a3c231afdd48abe80608382c5dd",
+  "dates": {
+    "2026-06-02": {
+      "same_trips_as_reference": true,
+      "trip_ids_sha256": "22c6160f24eae1a09953d58940d2e65ac0144de0e8bbc3a58659052e07526e5b",
+      "trips_by_line": {
+        "12": 414,
+        "14": 443,
+        "18": 254
+      }
+    },
+    "2026-06-03": {
+      "same_trips_as_reference": true,
+      "trip_ids_sha256": "22c6160f24eae1a09953d58940d2e65ac0144de0e8bbc3a58659052e07526e5b",
+      "trips_by_line": {
+        "12": 414,
+        "14": 443,
+        "18": 254
+      }
+    },
+    "2026-06-04": {
+      "same_trips_as_reference": false,
+      "trip_ids_sha256": "c4c66f5b3602760fb28ba033243a7fc66222cd270d4752396cdbd0adecb6e6c1",
+      "trips_by_line": {
+        "12": 430,
+        "14": 453,
+        "18": 260
+      }
+    },
+    "2026-06-09": {
+      "same_trips_as_reference": true,
+      "trip_ids_sha256": "22c6160f24eae1a09953d58940d2e65ac0144de0e8bbc3a58659052e07526e5b",
+      "trips_by_line": {
+        "12": 414,
+        "14": 443,
+        "18": 254
+      }
+    },
+    "2026-06-10": {
+      "same_trips_as_reference": true,
+      "trip_ids_sha256": "22c6160f24eae1a09953d58940d2e65ac0144de0e8bbc3a58659052e07526e5b",
+      "trips_by_line": {
+        "12": 414,
+        "14": 443,
+        "18": 254
+      }
+    },
+    "2026-06-11": {
+      "same_trips_as_reference": false,
+      "trip_ids_sha256": "c4c66f5b3602760fb28ba033243a7fc66222cd270d4752396cdbd0adecb6e6c1",
+      "trips_by_line": {
+        "12": 430,
+        "14": 453,
+        "18": 260
+      }
+    },
+    "2026-06-16": {
+      "same_trips_as_reference": false,
+      "trip_ids_sha256": "0ecfa82edb26567b58a6a3a18c7af0581251995667e3d6f414e4bc586b06d640",
+      "trips_by_line": {
+        "12": 386,
+        "14": 402,
+        "18": 222
+      }
+    },
+    "2026-06-17": {
+      "same_trips_as_reference": false,
+      "trip_ids_sha256": "0ecfa82edb26567b58a6a3a18c7af0581251995667e3d6f414e4bc586b06d640",
+      "trips_by_line": {
+        "12": 386,
+        "14": 402,
+        "18": 222
+      }
+    },
+    "2026-06-18": {
+      "same_trips_as_reference": false,
+      "trip_ids_sha256": "c4c66f5b3602760fb28ba033243a7fc66222cd270d4752396cdbd0adecb6e6c1",
+      "trips_by_line": {
+        "12": 430,
+        "14": 453,
+        "18": 260
+      }
+    },
+    "2026-06-23": {
+      "same_trips_as_reference": true,
+      "trip_ids_sha256": "22c6160f24eae1a09953d58940d2e65ac0144de0e8bbc3a58659052e07526e5b",
+      "trips_by_line": {
+        "12": 414,
+        "14": 443,
+        "18": 254
+      }
+    },
+    "2026-06-24": {
+      "same_trips_as_reference": true,
+      "trip_ids_sha256": "22c6160f24eae1a09953d58940d2e65ac0144de0e8bbc3a58659052e07526e5b",
+      "trips_by_line": {
+        "12": 414,
+        "14": 443,
+        "18": 254
+      }
+    },
+    "2026-06-25": {
+      "same_trips_as_reference": true,
+      "trip_ids_sha256": "22c6160f24eae1a09953d58940d2e65ac0144de0e8bbc3a58659052e07526e5b",
+      "trips_by_line": {
+        "12": 414,
+        "14": 443,
+        "18": 254
+      }
+    },
+    "2026-06-30": {
+      "same_trips_as_reference": false,
+      "trip_ids_sha256": "0ecfa82edb26567b58a6a3a18c7af0581251995667e3d6f414e4bc586b06d640",
+      "trips_by_line": {
+        "12": 386,
+        "14": 402,
+        "18": 222
+      }
+    }
+  },
+  "reference_trip_ids_sha256": "22c6160f24eae1a09953d58940d2e65ac0144de0e8bbc3a58659052e07526e5b"
+}

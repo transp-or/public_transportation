@@ -2,7 +2,7 @@
 # For a ready-made model, replace the component blocks with e.g.
 #   preset: zone_time
 #   production_source: unit_exposure
-# See docs/source/gravity_model_specifications.md for the expanded term API.
+# See docs/source/guides/gravity_model_specifications.md for the expanded term API.
 # Named preset example (use as a replacement for the legacy blocks below):
 # preset: zone_time
 # production:

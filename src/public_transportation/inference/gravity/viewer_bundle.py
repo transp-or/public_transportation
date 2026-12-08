@@ -1971,7 +1971,14 @@ def _validate_bundle_directory(
 
 @dataclass(frozen=True, slots=True)
 class GravityViewerBundle:
-    """Validated bundle handle exposed to an independent graphical viewer."""
+    """Read-only handle to a gravity viewer bundle directory.
+
+    ``path`` is the directory containing ``bundle_manifest.json`` and
+    ``manifest`` records the model identity, file checksums, row counts and
+    optional datasets. Use ``read_gravity_viewer_bundle`` to open and validate
+    an existing bundle. Report tables can be read independently of the
+    local query service.
+    """
 
     path: Path
     manifest: Mapping[str, object]
@@ -2038,7 +2045,13 @@ class GravityViewerBundle:
         chunksize: int = 100_000,
         filters: Mapping[str, object] | None = None,
     ) -> Iterator[Any]:
-        """Yield pandas chunks, optionally filtered without loading the full table."""
+        """Yield nonempty pandas chunks in source table order.
+
+        Supply the table filename and optionally a column projection.
+        Filters match scalar values by equality or any value in a list,
+        tuple or set; include filter columns in the projection. The chunk
+        size bounds rows read at a time, not total rows scanned.
+        """
         if chunksize <= 0:
             raise ValueError("chunksize must be positive.")
         path = self.table_path(name)
@@ -2294,7 +2307,18 @@ class GravityViewerBundle:
         page: int = 0,
         page_size: int = 100,
     ) -> Any:
-        """Return ranked OD contributors to one measured row, with bounded output."""
+        """Rank OD contributors to one measurement in a partition-backed bundle.
+
+        Use the zero-based ``row_index`` from ``predicted_measurements.csv``
+        as ``measurement_index``. Set ``top_n`` for the first N results or
+        use a zero-based ``page`` and ``page_size``. The requested ranked
+        window is bounded. The returned pandas table retains signed values
+        while ranking by absolute modeled-mean contribution.
+
+        :raises RuntimeError: If contributions are unavailable, or the bundle
+            uses on-demand queries through the local viewer service instead.
+        :raises IndexError: If the measurement index is outside the dataset.
+        """
         limit = self._measurement_od_query_window(top_n=top_n, page=page, page_size=page_size)
         payload = self._measurement_od_payload()
         if payload.get("query_mode") == "local_service":
@@ -2327,7 +2351,14 @@ class GravityViewerBundle:
         page: int = 0,
         page_size: int = 100,
     ) -> Any:
-        """Return ranked measured rows affected by one fitted OD-time cell."""
+        """Rank the measured rows affected by one OD-time cell.
+
+        Use its zero-based ``od_index`` from ``full_od.csv``, not a dataframe
+        position after filtering or sorting. Ranking and pagination match
+        ``query_measurement_od_contributions``. This Python method reads
+        partition-backed contributions; for an on-demand bundle, query the
+        local viewer service instead.
+        """
         fetch = self._measurement_od_query_window(top_n=top_n, page=page, page_size=page_size)
         payload = self._measurement_od_payload()
         if payload.get("query_mode") == "local_service":
@@ -2434,7 +2465,13 @@ class GravityViewerBundle:
         filters: Mapping[str, object] | None = None,
         chunksize: int | None = None,
     ) -> Any:
-        """Read a table; filtered reads default to bounded chunks."""
+        """Return a pandas DataFrame for a named bundle CSV table.
+
+        ``columns`` selects fields; ``filters`` restricts rows as in
+        ``iter_table``. A chunk size bounds each read, but this method
+        concatenates the results in memory. Use ``iter_table`` when the
+        complete result may be large.
+        """
         if chunksize is not None or filters:
             size = 100_000 if chunksize is None else chunksize
             chunks = list(self.iter_table(name, columns=columns, chunksize=size, filters=filters))
@@ -2536,11 +2573,33 @@ def write_gravity_viewer_bundle(
 ) -> GravityViewerBundle:
     """Export validated fit/report data for an independent graphical viewer.
 
-    ``linear_mapping_artifact`` optionally enables sparse OD-to-measurement
-    decomposition. ``rho`` is needed only when the fit does not persist its
-    exact observation-scale vector. ``default_departure_interval_id`` sets an
-    optional display preference for the viewer's interval selectors; it must
-    identify an interval present in the exported OD data.
+    :param output_directory: New directory for the bundle. The writer stages
+        and validates files before publishing it and refuses to overwrite it.
+    :param fit_result: Result whose arrays and specification match the report.
+    :param validation_result: Matching validation output, such as the
+        report's adequacy result or a validation manifest.
+    :param report: Written detailed report providing the parameter, OD,
+        prediction, and residual tables.
+    :param network_files: Optional named network CSVs. If supplied, include
+        ``stops.csv`` with matching stop IDs and coordinates. Line, trip,
+        stop-time, and shape files provide optional map context.
+    :param metadata: Optional viewer metadata, for example the time zone.
+    :param identifiability: Optional OD diagnostics for the same fit and layout.
+    :param require_identifiability: Require those diagnostics to be supplied.
+    :param model_specification: Optional exact specification, consistent
+        with the one recorded in the fit.
+    :param linear_mapping_artifact: Optional compatible temporal-block
+        artifact directory. Enables on-demand contribution queries when
+        the exact scales are available; coefficients are not expanded or
+        copied into the bundle as an OD-by-measurement table.
+    :param rho: Exact fitted overall observation scale, needed only if
+        the fit lacks a persisted observation-scale vector. This argument
+        is valid only with a mapping artifact.
+    :param default_departure_interval_id: Optional initial display interval.
+        It must be present in the exported OD data.
+    :return: Validated bundle with a manifest, reports, and display partitions.
+    :raises FileExistsError: If the destination already exists.
+    :raises ValueError: If inputs, provenance, or table coordinates disagree.
     """
     if not isinstance(fit_result, GravityEstimationResult):
         raise TypeError("fit_result must be a GravityEstimationResult.")
@@ -2831,6 +2890,13 @@ def write_persisted_gravity_viewer_bundle(
     context, activates routing, evaluates an objective, or invokes an
     optimizer. Unless ``report_output_directory`` is supplied, the temporary
     detailed report is removed after the bundle is written.
+
+    Supply completed fit and validation manifests with matching identities
+    and predictions, the original full OD layout, and row-aligned
+    observations. Pass the fitted likelihood and any measurement metadata
+    needed for the report. Bundle options have the same meaning as in
+    ``write_gravity_viewer_bundle``, with ``bundle_metadata`` reserved for
+    the viewer and ``metadata`` reserved for measurement labels.
     """
     if not isinstance(fit_manifest, Mapping):
         raise TypeError("fit_manifest must be a mapping.")
@@ -2893,7 +2959,17 @@ def read_gravity_viewer_bundle(
     *,
     progress_callback: _ViewerProgressCallback | None = None,
 ) -> GravityViewerBundle:
-    """Read and validate a self-contained gravity viewer bundle."""
+    """Open an existing bundle and validate its manifest and declared files.
+
+    :param path: Directory containing ``bundle_manifest.json``, not the
+        manifest file itself.
+    :param progress_callback: Optional callback for validation scan progress.
+    :return: Read-only bundle handle. Optional on-demand data sources are
+        opened separately by the viewer query service.
+    :raises FileNotFoundError: If a required file is missing.
+    :raises ValueError: If the bundle schema, identities, or file integrity
+        checks fail.
+    """
     root = Path(path).expanduser().resolve()
     manifest_path = root / "bundle_manifest.json"
     if not manifest_path.is_file():

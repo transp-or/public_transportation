@@ -2,11 +2,10 @@
 """
 Shared statistical-inference subpackage.
 
-Public API:
-- Prior construction (see `priors.py`)
-- Model wiring (see `model.py`)
-- Likelihood wiring (see `likelihood.py`), which bridges:
-    mapper outputs (AggregationSpec, y_obs) -> JAX log-likelihood
+The module exposes prior construction, model and likelihood assembly, and
+assignment-backed inference. For measurement likelihoods, the mapper's
+``AggregationSpec`` and observation vector provide the inputs to the JAX
+log-likelihood.
 """
 
 from __future__ import annotations

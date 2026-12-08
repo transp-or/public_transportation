@@ -345,6 +345,7 @@ def test_empty_observation_bundle_is_a_count_only_noop():
         np.testing.assert_allclose(implicit_gradient, explicit_gradient)
 
 
+@jax.enable_x64()
 def test_empty_bundle_does_not_change_gravity_model_fingerprint():
     implicit = problem()
     explicit = replace(
@@ -355,6 +356,7 @@ def test_empty_bundle_does_not_change_gravity_model_fingerprint():
     )
 
 
+@jax.enable_x64()
 def test_enabled_bundle_has_stable_identity_and_serializable_report():
     channel = _FakeObservationChannel()
     bundle = GravityObservationBundle(channels=(channel,))

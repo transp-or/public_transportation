@@ -7,7 +7,7 @@ from pathlib import Path
 def test_multidevice_benchmark_uses_explicit_placement_and_is_equivalent():
     root = Path(__file__).resolve().parents[2]
     report = json.loads(
-        (root / "benchmarks/fixed_routing_multidevice_cpu.json").read_text(
+        (root / "tests/benchmark_support/data/fixed_routing_multidevice_cpu.json").read_text(
             encoding="utf-8"
         )
     )

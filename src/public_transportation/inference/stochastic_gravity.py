@@ -21,15 +21,14 @@ import gc
 import hashlib
 import json
 import math
-import os
-import resource
-import sys
 from time import perf_counter
 from typing import Callable, Literal
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+
+from public_transportation._memory import current_rss_bytes as _current_rss_bytes
 
 from .gravity.demand import generate_gravity_demand
 from .gravity.objective import (
@@ -48,18 +47,6 @@ from .sharded_matrix_free_operator import (
 
 QualityStatus = Literal["poor", "usable", "good"]
 EvaluationStatus = Literal["complete", "interrupted"]
-
-
-def _current_rss_bytes() -> int | None:
-    """Return current RSS where the platform exposes it, otherwise peak RSS."""
-    try:
-        if sys.platform.startswith("linux"):
-            fields = open("/proc/self/statm", encoding="ascii").read().split()  # noqa: SIM115
-            return int(fields[1]) * os.sysconf("SC_PAGE_SIZE")
-        value = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-        return value if sys.platform == "darwin" else value * 1024
-    except (OSError, ValueError, IndexError):
-        return None
 
 
 @dataclass(frozen=True, slots=True)

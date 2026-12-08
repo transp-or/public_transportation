@@ -54,9 +54,10 @@ def test_live_geneva_gravity_workflow_matches_committed_dimensions():
     assert report["num_od_total"] == 15_128
     assert report["num_free_od"] == 96
     assert report["num_measurements"] == 8_967
+    assert report["dtype"] == "float32"
+    assert report["operator"]["representation"] == "bcoo"
+    assert report["lineage"]["nodes"] == 2
+    assert report["lineage"]["selected_relaxation"] == "time_period"
     assert report["lineage"]["warm_start_maximum_prediction_difference"] == 0
-    assert (
-        report["holdout"]["calibration_measurements"]
-        + report["holdout"]["holdout_measurements"]
-        == 8_967
-    )
+    assert report["holdout"]["calibration_measurements"] == 8_103
+    assert report["holdout"]["holdout_measurements"] == 864

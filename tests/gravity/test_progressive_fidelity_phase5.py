@@ -15,7 +15,7 @@ from public_transportation.inference.gravity import (
 )
 from tests.gravity.test_phase2_objective import problem
 
-from benchmarks.benchmark_progressive_gravity_sharded import run as run_sharded_benchmark
+from tests.benchmark_support.benchmark_progressive_gravity_sharded import run as run_sharded_benchmark
 
 
 class ShardAwareOperator:
@@ -114,7 +114,7 @@ def test_shard_aware_adapter_plans_without_products_and_loads_only_selection():
 def test_committed_public_benchmark_covers_requested_effort_grid():
     path = (
         Path(__file__).resolve().parents[2]
-        / "benchmarks/progressive_gravity_public.json"
+        / "tests/benchmark_support/data/progressive_gravity_public.json"
     )
     report = json.loads(path.read_text(encoding="utf-8"))
     assert report["public_synthetic_problem"]["cells"] == 200

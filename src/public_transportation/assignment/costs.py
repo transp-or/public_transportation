@@ -24,11 +24,10 @@ Important
 Access-link costs depend on the *departure-time interval bounds* [a, b] of the centroid-in node.
 With centroid-in nodes duplicated per time bin, access penalties are group-independent.
 
-Capacity penalties (future extension)
--------------------------------------
-The first implementation does not include capacity penalties. The API includes
-a hook for future use (reference flows and capacities), but by default it returns
-zero penalties.
+.. note::
+
+   The capacity-penalty hook accepts reference flows and capacities and
+   returns zero penalties by default.
 """
 
 from __future__ import annotations
@@ -210,17 +209,19 @@ def typical_cost_scale_from_assignment(
 
     Rationale
     ---------
-    The logit routing model uses ``exp(-C/\theta)``. Therefore, the magnitude of ``theta``
+    The logit routing model uses :math:`\exp(-C/\theta)`. Therefore, the magnitude of ``theta``
     should be comparable to typical *differences* in generalized costs along reasonable
     paths. A practical, robust proxy is the *average generalized cost experienced per
     passenger* under a reference demand (e.g., a prior OD matrix).
 
     Definition
     ----------
-    Let ``x_\ell`` be the predicted flow on link ``\ell`` and ``c_\ell`` its generalized
-    cost (minutes). We define
+    Let :math:`x_\ell` be the predicted flow on link :math:`\ell` and :math:`c_\ell`
+    its generalized cost in minutes. We define
 
-        scale = (\sum_\ell x_\ell c_\ell) / D,
+    .. math::
+
+       \mathrm{scale} = \frac{\sum_\ell x_\ell c_\ell}{D},
 
     where ``D`` is the total number of passengers.
 

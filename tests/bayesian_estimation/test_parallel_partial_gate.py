@@ -15,7 +15,7 @@ def _rows(path: Path):
 def test_committed_public_partial_benchmark_passes_all_effort_gates():
     path = (
         Path(__file__).resolve().parents[2]
-        / "benchmarks/parallel_partial_gate_public.json"
+        / "tests/benchmark_support/data/parallel_partial_gate_public.json"
     )
     report = assess_parallel_partial_gate(_rows(path))
     assert report.passed
@@ -26,7 +26,7 @@ def test_committed_public_partial_benchmark_passes_all_effort_gates():
 def test_gate_rejects_slow_or_inaccurate_effort():
     path = (
         Path(__file__).resolve().parents[2]
-        / "benchmarks/parallel_partial_gate_public.json"
+        / "tests/benchmark_support/data/parallel_partial_gate_public.json"
     )
     rows = _rows(path)
     rows[1]["gradient_relative_norm_error"] = 0.5

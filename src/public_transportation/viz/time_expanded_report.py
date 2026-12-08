@@ -7,18 +7,21 @@ inspection/debugging, not for performance.
 
 This report does NOT compute or reconstruct model quantities (costs/flows): it only displays
 the graph structure and any per-link flows/costs explicitly provided. In particular:
+
 - The report does NOT compute assignment results or generalized link costs.
 - If you want to display per-link generalized costs, you MUST pass in the exact vector
   used by your assignment (e.g., via the `link_cost` argument). Otherwise, generalized
   costs will be omitted or shown as `—`.
 
 It produces:
+
 - a compact summary (counts, degrees, time span),
 - node listings by kind (centroid-in, event-arr, event-dep, centroid-out),
 - link listings by type (ride, transfer, access, egress, dwell/continue),
 - an optional simple SVG visualization when the graph is small enough.
 
 The visualization uses:
+
 - time on the vertical axis,
 - stops on the horizontal axis,
 - centroid nodes as squares, ARR event nodes drawn left and DEP event nodes drawn right (both as circles),
@@ -27,12 +30,14 @@ The visualization uses:
 - event nodes annotated with trip_id and line_ref (when available).
 
 Node kinds:
+
 - 0 = centroid-in
 - 1 = event-arr
 - 2 = event-dep
 - 3 = centroid-out
 
 Link types:
+
 - 0 = ride (event_dep -> event_arr)
 - 1 = transfer (event_arr -> event_dep, inter-line)
 - 2 = access (centroid_in -> event_dep)
@@ -40,6 +45,7 @@ Link types:
 - 4 = dwell/continue (event_arr -> event_dep, same trip)
 
 The report works best when the JaxGraph includes optional metadata:
+
 - node_stop_id: tuple[str, ...]
 - trip_id: tuple[str, ...]
 - trip_line_ref: tuple[str | None, ...]

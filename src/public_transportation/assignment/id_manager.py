@@ -55,7 +55,7 @@ class AssignmentIDManager:
       - provide rich metadata for later observation mappers.
 
     Conventions
-    ----------
+    -----------
     Link index:
       - link i corresponds to the i-th entry of graph.tail/head/link_type/...
 

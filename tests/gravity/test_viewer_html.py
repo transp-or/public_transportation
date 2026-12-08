@@ -2,11 +2,58 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
+import pytest
 
-VIEWER = Path(__file__).resolve().parents[2] / "tools" / "gravity_viewer" / "index.html"
+
+from public_transportation.inference.gravity import viewer_query_service
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+VIEWER_DIRECTORY = viewer_query_service._default_viewer_directory()
+VIEWER = VIEWER_DIRECTORY / "index.html"
+VIEWER_GUIDE = (
+    REPOSITORY_ROOT / "docs" / "source" / "guides" / "gravity_viewer_guide.md"
+)
+VIEWER_BUILD = REPOSITORY_ROOT / "tools" / "gravity_viewer" / "build.py"
+
+
+def test_bundled_viewer_assets_resolve_outside_checkout(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    directory = viewer_query_service._default_viewer_directory()
+
+    assert directory == VIEWER_DIRECTORY
+    assert directory.parent == Path(viewer_query_service.__file__).resolve().parent
+    assert (directory / "index.html").is_file()
+    assert (directory / "viewer.js").is_file()
+
+
+def test_launcher_reports_missing_bundled_javascript(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(
+        viewer_query_service, "_default_viewer_directory", lambda: tmp_path
+    )
+    (tmp_path / "index.html").touch()
+
+    with pytest.raises(SystemExit) as failure:
+        viewer_query_service.main(
+            [
+                "--bundle",
+                "bundle",
+                "--fit-manifest",
+                "fit.json",
+                "--mapping-artifact",
+                "mapping",
+            ]
+        )
+
+    assert failure.value.code == 2
+    error = capsys.readouterr().err
+    assert "viewer assets missing" in error
+    assert "viewer.js" in error
 
 
 def test_viewer_exposes_stop_and_od_pair_interaction_controls() -> None:
@@ -94,9 +141,7 @@ def test_viewer_starts_from_manifest_and_streams_selected_partitions() -> None:
 def test_selected_modeled_path_is_highlighted_on_the_network_map() -> None:
     source = VIEWER.read_text(encoding="utf-8")
     viewer_source = VIEWER.with_name("viewer.js").read_text(encoding="utf-8")
-    documentation = (
-        VIEWER.parents[2] / "docs" / "source" / "gravity_viewer_guide.md"
-    ).read_text(encoding="utf-8")
+    documentation = VIEWER_GUIDE.read_text(encoding="utf-8")
 
     assert 'id="route-path-clear"' in source
     assert 'data-route-path-index="${index}"' in viewer_source
@@ -164,8 +209,7 @@ def test_network_map_od_selection_requires_an_explicit_endpoint_action() -> None
 def test_viewer_guide_documents_explicit_od_endpoint_actions() -> None:
     source = VIEWER.read_text(encoding="utf-8")
     guide = source.split('<details class="panel quick-guide">', 1)[1].split("</details>", 1)[0]
-    docs = VIEWER.parents[2] / "docs" / "source" / "gravity_viewer_guide.md"
-    documentation = docs.read_text(encoding="utf-8")
+    documentation = VIEWER_GUIDE.read_text(encoding="utf-8")
 
     for content in (guide, documentation):
         assert "OD selection" in content
@@ -182,8 +226,7 @@ def test_viewer_guide_documents_explicit_od_endpoint_actions() -> None:
 def test_viewer_guide_documents_on_demand_modeled_path_browser() -> None:
     source = VIEWER.read_text(encoding="utf-8")
     guide = source.split('<details class="panel quick-guide">', 1)[1].split("</details>", 1)[0]
-    docs = VIEWER.parents[2] / "docs" / "source" / "gravity_viewer_guide.md"
-    documentation = docs.read_text(encoding="utf-8")
+    documentation = VIEWER_GUIDE.read_text(encoding="utf-8")
     for content in (guide, documentation):
         assert "modeled path" in content.lower()
         assert "on demand" in content.lower()
@@ -206,6 +249,33 @@ def test_viewer_uses_the_local_service_for_selected_measurement_pages() -> None:
     assert "summary.available && summary.query_mode === 'local_service'" in viewer_source
     assert "summary.reverse_query_available === false" in viewer_source
     assert "Reverse OD-to-measurement contributions are unavailable" in viewer_source
+
+
+def test_measurement_period_label_preserves_dates_and_known_intervals() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required to execute the viewer's label formatter")
+    viewer_source = VIEWER.with_name("viewer.js").read_text(encoding="utf-8")
+    start = viewer_source.index("  function clockTime(")
+    end = viewer_source.index("  function measurementTimeLabel(", start)
+    subprocess.run(
+        [node, "-"],
+        input="""
+const assert = require('node:assert/strict');
+const viewer = { departureIntervals: new Map([
+  ['morning', { start_seconds: 25200, end_seconds: 32400 }],
+]) };
+"""
+        + viewer_source[start:end]
+        + """
+assert.equal(measurementPeriodLabel('2026-06-02'), '2026-06-02');
+assert.equal(measurementPeriodLabel('morning'), '07:00–09:00');
+assert.equal(measurementPeriodLabel('unknown'), 'Time range unavailable');
+""",
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
 
 
 def test_quick_guide_is_collapsible_linked_and_matches_visible_controls() -> None:
@@ -246,8 +316,8 @@ def test_quick_guide_is_collapsible_linked_and_matches_visible_controls() -> Non
     assert source.index("<h1>Gravity Viewer Bundle</h1>") < source.index("By Michel Bierlaire")
     assert source.index("By Michel Bierlaire") < source.index("<main>")
     check = subprocess.run(
-        [sys.executable, str(VIEWER.with_name("build.py")), "--check"],
-        cwd=VIEWER.parents[2],
+        [sys.executable, str(VIEWER_BUILD), "--check"],
+        cwd=REPOSITORY_ROOT,
         capture_output=True,
         check=False,
         text=True,

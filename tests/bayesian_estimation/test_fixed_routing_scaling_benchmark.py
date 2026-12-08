@@ -7,7 +7,7 @@ from pathlib import Path
 def test_fixed_routing_scaling_benchmark_records_structural_evidence():
     root = Path(__file__).resolve().parents[2]
     report = json.loads(
-        (root / "benchmarks/fixed_routing_scaling.json").read_text(
+        (root / "tests/benchmark_support/data/fixed_routing_scaling.json").read_text(
             encoding="utf-8"
         )
     )

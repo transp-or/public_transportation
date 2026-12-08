@@ -7,7 +7,7 @@ from pathlib import Path
 def test_shared_executable_benchmark_separates_latency_and_throughput():
     root = Path(__file__).resolve().parents[2]
     report = json.loads(
-        (root / "benchmarks/shared_executable_concurrency.json").read_text(
+        (root / "tests/benchmark_support/data/shared_executable_concurrency.json").read_text(
             encoding="utf-8"
         )
     )

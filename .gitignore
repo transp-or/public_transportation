@@ -1,6 +1,7 @@
 /.idea
 .DS_Store
 /build
+/docs/_build/
 /docs/source/examples/network_model/out
 /src/public_transportation.egg-info
 /src/public_transportation/__pycache__
@@ -25,6 +26,9 @@ docs/reports/count_data.out
 *.blg
 docs/reports/traffic_assignment.log
 docs/reports/traffic_assignment.out
+/docs/reports/passenger_demand_methodology/main.log
+/docs/reports/passenger_demand_methodology/main.out
+/docs/reports/passenger_demand_methodology/main.toc
 src/public_transportation/bayesian_estimation.zip
 /archives/bayesian_estimation_old
 src/public_transportation/estimation/bayesian/__pycache__/__init__.cpython-312.pyc

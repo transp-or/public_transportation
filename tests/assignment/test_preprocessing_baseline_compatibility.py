@@ -17,8 +17,8 @@ from public_transportation.preprocessing import (
 
 ROOT = Path(__file__).resolve().parents[2]
 SCENARIO = ROOT / "docs/source/examples/geneva_gtfs/data"
-FIXTURE = ROOT / "benchmarks/preprocessing_baseline_geneva.json"
-OPTIMIZED_FIXTURE = ROOT / "benchmarks/preprocessing_optimized_geneva.json"
+FIXTURE = ROOT / "tests/benchmark_support/data/preprocessing_baseline_geneva.json"
+OPTIMIZED_FIXTURE = ROOT / "tests/benchmark_support/data/preprocessing_optimized_geneva.json"
 
 
 def _array_hash(value: object) -> str:

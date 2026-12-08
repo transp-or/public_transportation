@@ -15,6 +15,8 @@ from typing import Callable, Literal, Sequence
 
 import numpy as np
 
+from public_transportation._memory import available_physical_memory_bytes
+
 from ._canonical import fingerprint
 from .blocks import ODBlock
 from .config import BlockCoordinateMAPConfig, BlockSizingConfig
@@ -208,12 +210,7 @@ def detect_machine_resources(*, cache_directory: Path) -> MachineResourceSnapsho
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
     else:
-        try:
-            available_memory = int(
-                os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_AVPHYS_PAGES")
-            )
-        except (OSError, ValueError):
-            pass
+        available_memory = available_physical_memory_bytes() or 0
     if available_memory <= 0:
         # Conservative fallback used only when the platform exposes no memory API.
         available_memory = 1024**3

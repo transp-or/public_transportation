@@ -22,6 +22,7 @@ import jax
 import jax.numpy as jnp
 
 from public_transportation import __version__
+from public_transportation._memory import optional_peak_rss_bytes as _peak_rss
 from public_transportation.compilation_cache import configure_jax_compilation_cache
 
 from .assignment_adapter import AssignmentInputs, _prepare_fixed_routing_core
@@ -729,17 +730,6 @@ class ShardedFixedRoutingPreparationResult:
 
 class FixedRoutingShardCacheError(ValueError):
     """Raised when a persisted shard or manifest fails identity validation."""
-
-
-def _peak_rss() -> int | None:
-    try:
-        import resource
-        import sys
-
-        value = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-        return value if sys.platform == "darwin" else value * 1024
-    except (ImportError, OSError, ValueError):
-        return None
 
 
 def _active_process_threads() -> int | None:

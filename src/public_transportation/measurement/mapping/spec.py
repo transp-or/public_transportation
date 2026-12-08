@@ -45,10 +45,18 @@ class MappingInfo:
 
 @dataclass(frozen=True, slots=True)
 class AggregationSpec:
-    """JAX-safe recipe to compute predicted measurements from link_flow.
+    """Index pairs that aggregate graph link flows to measurement rows.
 
-    Interpretation:
-      y_pred[m] = sum_{k: measurement_index[k]==m} link_flow[link_index[k]]
+    :param num_measurements: Number of output rows, in observation-vector order.
+    :param measurement_index: One-dimensional, zero-based target row index
+        for each contribution.
+    :param link_index: One-dimensional, zero-based source link index for each
+        contribution, aligned with ``measurement_index`` and the same graph
+        used for assignment.
+
+    Each index pair adds its link flow to its target row. A row can aggregate
+    several links. The result is a raw modeled flow before any measurement
+    scale or mean floor.
     """
     num_measurements: int
     measurement_index: np.ndarray  # (K,), int32

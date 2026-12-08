@@ -41,21 +41,20 @@ def predict_measurements_from_link_flow(
 
     Parameters
     ----------
-    link_flow:
-        Assignment link flow vector, shape (num_links,).
-
-    spec_*:
-        Aggregation spec components produced by the strict mapper (Python side) and
-        passed as JAX arrays/constants.
-        Typically:
-          spec_num_measurements = spec.num_measurements
-          spec_measurement_index = spec.measurement_index
-          spec_link_index = spec.link_index
+    link_flow : jax.Array
+        Assignment link flows in graph order, shape ``(num_links,)``.
+    spec_num_measurements : int
+        Number of rows in the output, normally ``spec.num_measurements``.
+    spec_measurement_index : jax.Array
+        Target measurement row of each contribution in ``spec.measurement_index``.
+    spec_link_index : jax.Array
+        Source link of each contribution in ``spec.link_index``. Its shape
+        matches ``spec_measurement_index``.
 
     Returns
     -------
-    y_pred:
-        Predicted measurement vector, shape (M,).
+    jax.Array
+        Predicted measurement vector, shape ``(spec_num_measurements,)``.
     """
     # Gather the contributing link flows
     contrib = link_flow[spec_link_index]  # (K,)

@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pytest
 
-from benchmarks.benchmark_sharded_gravity_operator import _problem
+from tests.benchmark_support.benchmark_sharded_gravity_operator import _problem
 from public_transportation.inference.gravity import gravity_value_and_gradient_adjoint
 from public_transportation.inference.parallel_gravity_anchor import (
     ParallelGravityAnchor,
@@ -134,7 +134,7 @@ def test_anchor_reduces_mean_error_for_nearby_parameters_at_equal_effort():
 def test_committed_anchor_benchmark_improves_gradient_and_count_errors():
     path = (
         Path(__file__).resolve().parents[2]
-        / "benchmarks/parallel_gravity_anchor_public.json"
+        / "tests/benchmark_support/data/parallel_gravity_anchor_public.json"
     )
     report = json.loads(path.read_text(encoding="utf-8"))
     for row in report["results"]:

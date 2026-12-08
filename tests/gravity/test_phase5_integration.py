@@ -263,6 +263,7 @@ def test_channel_reports_fingerprints_and_support_and_bundle_is_protocol_compati
     assert bundle.fingerprint
 
 
+@jax.enable_x64()
 def test_support_failure_occurs_when_problem_is_built():
     base, _ = setup_problem()
     data = aggregate()

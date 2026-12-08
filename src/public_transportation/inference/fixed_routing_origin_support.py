@@ -7,7 +7,6 @@ import hashlib
 import json
 import math
 import os
-import sys
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +20,10 @@ import jax.numpy as jnp
 import numpy as np
 from jax.experimental import sparse as jsparse
 from scipy import sparse  # type: ignore[import-untyped]
+
+from public_transportation._memory import (
+    optional_peak_rss_bytes as _current_peak_rss_bytes,
+)
 
 from .assignment_adapter import (
     AssignmentInputs,
@@ -44,18 +47,6 @@ from .sharded_fixed_routing import (
 )
 
 ORIGIN_SUPPORT_GROUP_SCHEMA_VERSION = 1
-
-
-def _current_peak_rss_bytes() -> int | None:
-    """Return process peak RSS for profiling, when available."""
-
-    try:
-        import resource
-
-        value = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-    except (ImportError, OSError, ValueError):
-        return None
-    return value if sys.platform == "darwin" else value * 1024
 
 
 @dataclass(frozen=True, slots=True)

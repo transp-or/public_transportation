@@ -8,7 +8,7 @@ import weakref
 import numpy as np
 import pytest
 
-from benchmarks.benchmark_sharded_gravity_operator import _problem
+from tests.benchmark_support.benchmark_sharded_gravity_operator import _problem
 from public_transportation.inference.gravity import gravity_value_and_gradient_adjoint
 from public_transportation.inference.parallel_gravity_anchor import (
     create_parallel_gravity_anchor,

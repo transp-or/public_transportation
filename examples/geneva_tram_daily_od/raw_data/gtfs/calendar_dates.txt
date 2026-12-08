@@ -1,0 +1,5 @@
+service_id,date,exception_type
+TA+b5720,20260602,1
+TA+dtm00,20260602,1
+TA+g5720,20260602,1
+TA+vsm00,20260602,1

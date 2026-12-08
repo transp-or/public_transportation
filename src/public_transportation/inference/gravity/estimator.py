@@ -126,6 +126,20 @@ def scaled_gradient_inf_norm(
 
 @dataclass(frozen=True, slots=True)
 class GravityEstimatorConfig:
+    """Optimizer settings and the common fit acceptance criterion.
+
+    :param maximum_iterations: Positive optimizer iteration budget.
+    :param gradient_tolerance: Maximum accepted scaled-gradient infinity norm.
+    :param objective_tolerance: Positive objective tolerance used by the
+        optimization configuration; it does not replace the acceptance test.
+    :param optimizer_maxls: Maximum line-search steps for SciPy L-BFGS-B.
+    :param typical_objective_scale: Positive reference magnitude in objective units.
+    :param typical_parameter_scales: Positive reference magnitudes in raw
+        parameter coordinates. A scalar applies to every coordinate; a
+        tuple follows the layout order; ``None`` uses unit scales.
+    :param optimizer: ``biogeme_tr_bfgs`` (the default) or ``scipy`` (L-BFGS-B).
+    """
+
     maximum_iterations: int = 100
     gradient_tolerance: float = 1.0e-4
     objective_tolerance: float = 1.0e-9
@@ -178,6 +192,19 @@ class GravityEstimatorConfig:
 
 @dataclass(frozen=True, slots=True)
 class GravityExecutionPolicy:
+    """Gradient selection, progress reporting, and checkpoint controls.
+
+    :param gradient_strategy: Automatic selection or a forced
+        ``batched_forward`` or ``adjoint`` gradient.
+    :param automatic_forward_parameter_limit: Parameter-count limit for
+        considering the forward strategy during automatic selection.
+    :param wall_time_seconds: Optional positive elapsed-time budget in seconds.
+    :param checkpoint_path: Optional path for saving and resuming compatible iterates.
+    :param progress_interval: Positive callback interval, counted in accepted
+        iterations where supported or in evaluations for an opaque optimizer run.
+    :param jax_compilation_cache_directory: Optional persistent JAX compilation cache.
+    """
+
     gradient_strategy: Literal["auto", "batched_forward", "adjoint"] = "auto"
     automatic_forward_parameter_limit: int = 8
     wall_time_seconds: float | None = None
@@ -271,6 +298,36 @@ class GravityEstimatorProgress:
 
 @dataclass(frozen=True, slots=True)
 class GravityEstimationResult:
+    """Fitted or stopped iterate, with aligned outputs and provenance.
+
+    :param status: ``converged`` for an accepted fit, ``iteration_limit``
+        when the final scaled-gradient check fails, or
+        ``stopped_by_time_budget`` when the run exhausts its time budget.
+    :param success: Whether the fit was accepted. A non-success result
+        can aid diagnosis or a compatible restart; it is not a converged fit.
+    :param raw_parameters: One-dimensional fitted vector in parameter-layout order.
+    :param physical_parameters: Transformed parameters, in the same order.
+    :param gradient: Objective gradient with respect to the raw parameters.
+    :param free_od_demand: Passenger journeys per free OD and departure cell,
+        in operator column order.
+    :param active_od_demand: Passenger journeys in compact active-cell order,
+        with fixed active demand restored.
+    :param full_od_demand: Demand in full OD layout order, with removed cells
+        restored as zeros and fixed active cells at their prescribed values.
+    :param predicted_measurements: Modeled count means in measurement row
+        order, including rows excluded from calibration. These include the
+        configured measurement transformations and numerical floor.
+    :param objective: Negative data log likelihood plus regularization.
+    :param data_log_likelihood: Count and auxiliary data log likelihoods,
+        before regularization.
+
+    The result also carries optimizer diagnostics, model and artifact
+    fingerprints, and optional measurement-component vectors. Any such
+    vectors are measurement-aligned; additive flows themselves follow their
+    own parameter blocks. Check that the required components were persisted
+    before using them for post-fit decomposition.
+    """
+
     schema_version: int
     status: str
     success: bool
@@ -1057,7 +1114,23 @@ def estimate_gravity_model(
     progress: Callable[[GravityEstimatorProgress], None] | None = None,
     clock: Callable[[], float] = perf_counter,
 ) -> GravityEstimationResult:
-    """Estimate the minimal model and checkpoint only at valid iterate boundaries."""
+    """Fit an assignment-backed gravity model.
+
+    :param problem: Validated and aligned demand, measurement and likelihood contracts.
+    :param compact_layout: OD binding shared by the features and the operator.
+    :param initial_raw_parameters: One-dimensional starting vector in raw
+        parameter-layout order. On resume it is replaced by the saved iterate.
+    :param config: Optimizer settings and scaled-gradient acceptance tolerance.
+    :param execution: Gradient strategy, deadline, checkpoint, and reporting controls.
+    :param resume: Restore a checkpoint for the same model fingerprint and
+        optimizer. Requires ``execution.checkpoint_path``.
+    :param progress: Optional callback receiving structured estimator progress.
+    :param clock: Monotonic clock for timing and deadlines.
+    :return: Fitted or stopped iterate with demand, modeled counts and diagnostics.
+        Check ``success`` before reporting it as a converged fit.
+    :raises ValueError: If the problem, initial parameter dimension, or
+        requested checkpoint is incompatible.
+    """
     problem.features.validate_compact_layout(compact_layout)
     typical_parameter_scales = _resolve_typical_parameter_scales(
         problem.parameter_layout.size, config.typical_parameter_scales

@@ -39,12 +39,12 @@ def run_vi(
     :param data: Arbitrary user data passed to loglik(theta, data). Prefer JAX PyTrees.
     :param loglik: JAX-compatible, differentiable log-likelihood. Must return a scalar.
     :param logprior: JAX-compatible, differentiable log-prior term. Must return a scalar.
-        Interpretation:
-          - If `use_base_normal_correction=False` (default), best practice is:
-                logprior(theta) = log p(theta) - log N(theta;0,I).
-          - If `use_base_normal_correction=True`, then:
-                logprior(theta) = log p(theta).
+        With ``use_base_normal_correction=False`` (the default), pass the
+        difference ``log p(theta) - log N(theta; 0, I)`` for a target prior
+        density ``p``. With ``use_base_normal_correction=True``, pass the
+        absolute log-prior ``log p(theta)``.
     :param guide: Autoguide choice. For thousands of parameters, prefer:
+
         - "auto_diag" (fast) or
         - "auto_lowrank" (captures correlations).
     :param lowrank_rank: Rank for "auto_lowrank".

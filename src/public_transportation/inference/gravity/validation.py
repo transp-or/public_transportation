@@ -32,7 +32,14 @@ def _immutable(value: object, *, name: str, length: int) -> np.ndarray:
 
 @dataclass(frozen=True, slots=True)
 class GravityValidationMetadata:
-    """Optional generic grouping labels aligned with measurement rows."""
+    """Optional labels for counts, in exactly the observation-vector order.
+
+    Supply the row count and a one-dimensional array of that length for each
+    available label. Stop, line, direction, measurement type, and other
+    identifiers describe count channels. ``observation_time`` labels a
+    count timestamp and ``time_period`` its aggregation period; neither
+    describes the departure interval of an OD cell.
+    """
 
     num_measurements: int
     measurement_type: np.ndarray | None = None
@@ -141,6 +148,16 @@ class GravityValidationMetadata:
 
 @dataclass(frozen=True, slots=True)
 class GravityAdequacyConfig:
+    """Thresholds for descriptive count diagnostics.
+
+    :param standardized_residual_thresholds: Ascending, unique positive
+        cutoffs on absolute standardized residuals.
+    :param systematic_group_mean_threshold: Positive cutoff on the magnitude
+        of a group's mean standardized residual.
+    :param journey_correlation_threshold: Cutoff in [0, 1] on the magnitude
+        of within-journey adjacent residual correlation.
+    """
+
     standardized_residual_thresholds: tuple[float, ...] = (2.0, 3.0)
     systematic_group_mean_threshold: float = 1.0
     journey_correlation_threshold: float = 0.5
@@ -192,6 +209,20 @@ class GravityAdequacyFindings:
 
 @dataclass(frozen=True, slots=True)
 class GravityAdequacyReport:
+    """Diagnostics for the measurement rows supplied by the caller.
+
+    Residuals retain observation order and are observed minus modeled;
+    positive values mean underprediction. The historical field
+    ``standardized_nb_residual`` uses the chosen likelihood's variance
+    for both Poisson and negative-binomial models. MAE, RMSE, and weighted
+    RMSE have count units; weighted RMSE uses normalized inverse-variance
+    weights. Negative-binomial deviance is absent for a Poisson request.
+
+    Grouped and journey summaries depend on the supplied labels. Threshold
+    flags are screening diagnostics; count agreement alone does not
+    establish the reliability of individual OD estimates.
+    """
+
     schema_version: int
     model_fingerprint: str
     report_fingerprint: str
@@ -360,9 +391,26 @@ def build_gravity_adequacy_report(
 ) -> GravityAdequacyReport:
     """Build adequacy diagnostics from already computed observations and means.
 
-    This lower-level entry point is useful for report generation in a fresh
-    process: callers can reuse persisted fit and validation vectors without
-    rebuilding the measurement operator.
+    :param observations: Nonempty one-dimensional vector of finite,
+        nonnegative observed counts.
+    :param modeled: Finite, strictly positive means in the same units,
+        order and shape as the observed counts.
+    :param model_fingerprint: Optional identity to carry into the report.
+    :param likelihood: ``poisson`` or ``negative_binomial``; determines
+        the variance used for standardization and weighting.
+    :param dispersion: Positive finite negative-binomial size parameter,
+        required for that likelihood. Its variance is the mean plus the
+        squared mean divided by size.
+    :param metadata: Optional measurement labels for grouping and journey diagnostics.
+    :param config: Thresholds for residual and correlation findings.
+    :param specification: Optional model specification to record as provenance.
+    :return: Descriptive diagnostics, including signed residuals, deviances,
+        and optional group and journey summaries.
+    :raises ValueError: If the inputs, likelihood, or dispersion are invalid.
+
+    The function neither runs assignment nor chooses which rows to score.
+    For holdout validation, pass only the withheld rows and their matching
+    labels; passing the calibration rows measures in-sample fit.
     """
     observed = np.asarray(observations, dtype=np.float64)
     modeled_array = np.asarray(modeled, dtype=np.float64)
@@ -551,7 +599,22 @@ def validate_full_data_gravity_adequacy(
     metadata: GravityValidationMetadata | None = None,
     config: GravityAdequacyConfig = GravityAdequacyConfig(),
 ) -> GravityAdequacyReport:
-    """Evaluate calibration fit on all measurements; this is not holdout validation."""
+    """Recompute predictions for the original all-measurement calibration problem.
+
+    :param result: Fitted result with the original model and operator identity.
+    :param problem: Matching objective inputs, with every count row in calibration.
+    :param compact_layout: Matching compact OD layout.
+    :param metadata: Optional labels aligned with measurement rows.
+    :param config: Thresholds for the returned count diagnostics.
+    :return: Full-data calibration report after agreement with the saved
+        prediction and free-demand vectors has been checked.
+    :raises ValueError: If the mask, model, or operator identity does not match.
+    :raises AssertionError: If recomputed predictions or demand disagree beyond
+        the numerical tolerance.
+
+    The function evaluates the supplied fit without optimizing it. For a
+    holdout score use the withheld vectors with ``build_gravity_adequacy_report``.
+    """
     mask = problem.calibration_mask
     assert mask is not None
     if not np.all(mask):

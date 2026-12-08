@@ -4,7 +4,8 @@ Differentiable Dial-style dynamic programming and loading (JAX).
 This module implements the two core steps for a *fixed* time-expanded DAG:
 
 1) Backward pass (value function):
-   For a given destination node d, compute V(i) via a logsumexp Bellman recursion:
+   For a given destination node d, compute V(i) via a logsumexp Bellman recursion::
+
        V(d) = 0
        V(i) = -theta * logsumexp_{(i->j)} ( -(c_ij + V(j))/theta )
 

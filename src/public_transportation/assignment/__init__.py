@@ -2,21 +2,23 @@
 Assignment subpackage (JAX-ready time-expanded graph + differentiable loading).
 
 This subpackage contains:
+
 - configuration objects (fixed coefficients such as early/late penalties, transfer weight),
 - builders that convert a validated domain `Scenario` into a static, JAX-compatible graph,
 - differentiable Dial-style assignment routines producing link flows from OD demand (and optionally theta).
 
 Public API (stable entry points)
 --------------------------------
-Typical usage:
+Typical usage::
 
     from public_transportation.domain import Scenario
-    from public_transportation.assignment import AssignmentConfig, build_jax_graph, assign_flows
+    from public_transportation.assignment import AssignmentConfig
+    from public_transportation.assignment.assign import assign, prepare_assignment
 
-    scenario = Scenario.from_folder(...)
-    config = AssignmentConfig(...)
-    graph = build_jax_graph(scenario, config=config)
-    x_link = assign_flows(graph, od_params, theta=..., config=config)
+    scenario = Scenario.from_folder("path/to/scenario", strict=True)
+    artifacts = prepare_assignment(scenario, AssignmentConfig())
+    od_values = [record.flow for record in scenario.demand.records]
+    link_flows = assign(od_values, artifacts).link_flow
 
 Notes
 -----

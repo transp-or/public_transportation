@@ -8,13 +8,9 @@ It is intended for post-processing and reporting (pure Python/NumPy).
 
 Key operation
 -------------
-Given:
-- link_flow[ℓ], ℓ=0..L-1
-- spec describes K contributions (k=0..K-1):
-    measurement_index[k] = m
-    link_index[k] = ℓ
-Compute:
-- lambda_m[m] = sum_{k: measurement_index[k]=m} link_flow[ link_index[k] ]
+Each contribution ``k`` maps ``link_flow[link_index[k]]`` to measurement
+``measurement_index[k]``. The predicted value of each measurement is the
+sum of the link flows mapped to it.
 """
 
 from __future__ import annotations

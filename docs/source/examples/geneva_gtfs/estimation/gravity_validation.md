@@ -31,12 +31,32 @@ The grouped holdout RMSE was 1.166 versus calibration RMSE 1.795. These bounded
 values validate software integration and must not be treated as converged estimates
 or a model-selection conclusion.
 
-```bash
+## Run the live validation
+
+From the repository root, run the example against the bundled snapshot:
+
+```sh
 uv run python docs/source/examples/geneva_gtfs/estimation/run_gravity_validation.py \
   --maximum-iterations 2 --holdout-iterations 2
 ```
 
-The machine-readable report is `results/gravity_validation_summary.json`. Pytest
-validates it by default. Set `RUN_GENEVA_GRAVITY_ACCEPTANCE=1` to rerun the live
-one-iteration acceptance test. Longer estimation belongs in staged fresh processes
-or on the server so accumulated JAX compilations do not determine laptop memory.
+The runner uses float32 for this example and prints a new JSON summary after
+the stage messages. To save it, pass `--output /path/to/new-summary.json`.
+It does not overwrite the committed
+[`gravity_validation_summary.json`](results/gravity_validation_summary.json)
+by default. The numerical results above describe that historical reference;
+the live check compares dimensions, lineage, warm-start predictions, and the
+holdout split, rather than requiring identical optimizer iterates.
+
+Pytest validates the saved report by default. To also run the live,
+one-iteration acceptance check:
+
+```sh
+RUN_GENEVA_GRAVITY_ACCEPTANCE=1 uv run pytest -q \
+  tests/gravity/test_geneva_gravity_integration.py
+```
+
+Expect 15,128 total OD cells, 96 free cells, 8,967 measurements, and a
+split of 8,103 calibration and 864 held-out measurements. The broad-period
+child's warm-start predictions must equal its parent's. These are integration
+checks, not convergence criteria.

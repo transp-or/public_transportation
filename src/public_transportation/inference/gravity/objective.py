@@ -44,6 +44,36 @@ class GravityGradientStrategy(str, Enum):
 
 @dataclass(frozen=True, slots=True)
 class GravityObjectiveProblem:
+    """Aligned inputs to a gravity fit and its measurement likelihood.
+
+    :param features: Gravity covariates in free OD column order.
+    :param parameter_layout: Model specification and ordering of the raw
+        parameter vector, including any additive or measurement parameters.
+    :param operator: Fixed measurement response in observation row order,
+        with a separate offset for fixed OD demand.
+    :param observations: One-dimensional finite, nonnegative count vector,
+        in the same row order as the operator.
+    :param likelihood: Poisson or negative binomial, consistent with the
+        declarative specification when present.
+    :param rho: Positive overall observation multiplier. If a row-wise
+        observation model is supplied, its scales multiply this factor.
+    :param calibration_mask: Boolean vector in measurement row order.
+        True rows contribute to the count likelihood. With no mask all rows
+        enter calibration unless the specification requires an explicit mask.
+    :param mean_floor: Strictly positive lower bound on the modeled count
+        mean used by the likelihood.
+    :param auxiliary_observations: Optional separately modeled journey
+        attributes that contribute to the data likelihood.
+    :param observation_model: Optional row-wise measurement scales.
+    :param measurement_model: Optional journey latent-class model. An
+        estimated latent-class model needs a compatible measurement
+        parameter layout.
+
+    Excluded count rows still receive predictions; a holdout score must use
+    the excluded rows explicitly. The minimized objective is the negative
+    count and auxiliary log likelihoods plus regularization.
+    """
+
     features: GravityFeatures
     parameter_layout: (
         GravityParameterLayout

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REPORT = ROOT / "benchmarks/matrix_free_gravity.json"
+REPORT = ROOT / "tests/benchmark_support/data/matrix_free_gravity.json"
 
 
 def test_committed_matrix_free_benchmark_has_bounded_structural_evidence():

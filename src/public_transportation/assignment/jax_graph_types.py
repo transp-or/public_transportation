@@ -50,9 +50,11 @@ class JaxGraph:
         Nodes sorted in topological order. The builder enforces a strict
         lexicographic order on (node_time, node_kind).
         Under the centroid policy used by the builder:
+
         - centroid-in nodes have node_time = CENTROID_IN_TIME_MIN and appear first,
         - event nodes are ordered by their scheduled times,
         - centroid-out nodes have node_time = CENTROID_OUT_TIME_MIN and appear last.
+
         The time-bin index is not encoded in node_time/node_time_s; it is represented by the centroid-in node identity and OD grouping.
 
     topo_order_rev : Array[int] shape (num_nodes,)
@@ -60,6 +62,7 @@ class JaxGraph:
 
     node_time : Array[float] shape (num_nodes,)
         Time stamp of each node in minutes.
+
         - centroid-in nodes: CENTROID_IN_TIME_MIN (conceptual -\infty), never time-tagged.
         - event-arrival nodes: scheduled arrival time in minutes.
         - event-departure nodes: scheduled departure time in minutes.
@@ -72,6 +75,7 @@ class JaxGraph:
 
     node_time_s : Array[int] shape (num_nodes,)
         Node time stamp in seconds-from-midnight.
+
         - event-arrival nodes: scheduled arrival time.
         - event-departure nodes: scheduled departure time.
         - centroid nodes (in/out): set to a sentinel value and must not be interpreted as a time-bin index.
@@ -85,6 +89,7 @@ class JaxGraph:
 
     node_time_bin_index : Array[int] shape (num_nodes,)
         Time-bin index associated with each node.
+
         - centroid-in nodes: the time-bin index they represent.
         - all other nodes: -1.
 
@@ -107,11 +112,12 @@ class JaxGraph:
 
     link_type : Array[int] shape (num_links,)
         Integer code describing link type:
-            - LINK_TYPE_RIDE = ride (event_dep -> event_arr)
-            - LINK_TYPE_TRANSFER = transfer (event_arr -> event_dep, inter-line)
-            - LINK_TYPE_ACCESS = access (centroid_in -> event_dep)
-            - LINK_TYPE_EGRESS = egress (event_arr -> centroid_out)
-            - LINK_TYPE_DWELL = dwell / continue (event_arr -> event_dep, same trip at same stop)
+
+        - LINK_TYPE_RIDE = ride (event_dep -> event_arr)
+        - LINK_TYPE_TRANSFER = transfer (event_arr -> event_dep, inter-line)
+        - LINK_TYPE_ACCESS = access (centroid_in -> event_dep)
+        - LINK_TYPE_EGRESS = egress (event_arr -> centroid_out)
+        - LINK_TYPE_DWELL = dwell / continue (event_arr -> event_dep, same trip at same stop)
 
     travel_time : Array[float] shape (num_links,)
         Physical time on the link (minutes). Used to compute generalized cost.

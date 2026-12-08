@@ -22,49 +22,22 @@ and frozen-positive counts, compact assignment size, and surviving destination
 groups. The same metadata and compact-layout fingerprints are persisted with
 result artifacts.
 
-See [traffic_assignment.tex](docs/reports/traffic_assignment.tex) for the model
-definition and comparison of VI, ML, and MAP. Reproducible compact-assignment
-performance measurements are documented in
-[compact_assignment_results.md](benchmarks/compact_assignment_results.md).
+## Documentation
 
-The mathematical and data contracts for the fixed-routing linear estimation
-mode are specified in
-[fixed_routing_linear_estimation.md](docs/source/fixed_routing_linear_estimation.md).
-That specification also documents the interruptible block-coordinate MAP
-estimator, conflict-free parallel batches, resource-adaptive preflight, and
-deterministic adaptive block refinement. Sharded persistent operator construction
-is documented in
-[sharded_fixed_routing_operator.md](docs/source/sharded_fixed_routing_operator.md).
-The parent-aware scheduled-assignment DAG, strict reuse policy, L7 final
-linear mapping, invalidation rules, and layer-level progress protocol are
-documented in
-[hierarchical_assignment_artifacts.md](docs/source/hierarchical_assignment_artifacts.md).
-Bounded OD batching, cache compatibility, and selected-block construction
-diagnostics are documented in
-[selected_fixed_routing_block_builder.md](docs/source/selected_fixed_routing_block_builder.md).
-Scalable global-product policies, restricted update schedules, and deferred
-validation are documented in
-[bounded_block_coordinate_pilots.md](docs/source/bounded_block_coordinate_pilots.md).
+- [Getting started](https://github.com/transp-or/public_transportation/blob/main/docs/source/getting_started/index.md): install the
+  package and run a small gravity fit.
+- [User guides](https://github.com/transp-or/public_transportation/tree/main/docs/source/guides): prepare inputs, fit and
+  validate models, and inspect results in the viewer.
+- [Geneva tram walkthrough](https://github.com/transp-or/public_transportation/blob/main/examples/geneva_tram_daily_od/README.md):
+  reproduce the workflow from public inputs through model comparison,
+  final estimation, and viewer checks.
+- [Passenger demand methodology report](https://github.com/transp-or/public_transportation/blob/main/docs/reports/passenger_demand_methodology/main.pdf)
+  ([LaTeX source](https://github.com/transp-or/public_transportation/blob/main/docs/reports/passenger_demand_methodology/main.tex)):
+  the reference for the implemented scheduled, fixed-routing gravity workflow.
+- [Public API reference](https://github.com/transp-or/public_transportation/tree/main/docs/source/api),
+  [developer reference](https://github.com/transp-or/public_transportation/tree/main/docs/source/developer), and
+  [release notes](https://github.com/transp-or/public_transportation/blob/main/docs/source/release_notes.md).
 
-The operational runbook for a new case study—including current
-direct-scheduled preparation, preflight, checkpointed fitting, Slurm scheduling,
-and progress logs—is
-[new_case_study_walkthrough.md](docs/source/new_case_study_walkthrough.md).
-The generic persisted-artifact residual audit is documented in
-[residual_audit.md](docs/source/residual_audit.md); it supports grouped
-residuals, support-failure diagnostics, contribution accounting, and
-cross-run comparison without rerunning a model.
-The matching case-study-agnostic driver skeleton and Slurm wrappers are in
-[direct_scheduled_case_template](docs/source/examples/direct_scheduled_case_template/).
-
-Named gravity production/destination specifications, including models that
-estimate production from neutral unit exposure without an observed OD matrix,
-are described in
-[gravity_model_specifications.md](docs/source/gravity_model_specifications.md).
-Station/hub transfer inputs and their cache semantics are documented in
-[station_hub_transfers.md](docs/source/station_hub_transfers.md).
-
-Topology-driven structural-zero detection is configured entirely through TOML.
-Its rules, valid parameter values, conflict policy, audit artifacts, and Python
-workflow are documented in
-[structural_zero_preprocessing.md](docs/source/structural_zero_preprocessing.md).
+See the [documentation build instructions](https://github.com/transp-or/public_transportation/blob/main/docs/README.md) to build the
+Sphinx site with `make docs`. Open `docs/_build/html/index.html` after the
+build.

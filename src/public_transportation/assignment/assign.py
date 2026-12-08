@@ -1,20 +1,25 @@
 """High-level assignment interface (JAX): OD demand -> link flows.
 
 Pipeline:
+
 - Build a time-expanded DAG from a Scenario.
 - Build ODGroups (group by destination; centroid-in nodes are duplicated per time bin).
 - Precompute group-independent link costs.
 - For each destination group, run Dial-style DP to obtain link flows.
 
 Contracts:
+
 - Scenario provides timetable, stops, time_bins, and demand.
 - ODGroups provides:
-    - group_dest_node: (num_groups,) destination centroid-out node indices
-    - group_link_mask: (num_groups, num_links) boolean enabled-link mask per group
-    - od_origin_node: (num_od,) origin centroid-in node per OD record
-    - group_od_index_padded: (num_groups, max_group_size) OD indices per group (padded)
-    - group_od_mask: (num_groups, max_group_size) mask for valid OD indices
-- link_costs(graph, cost_parts, config) returns (num_links,) generalized costs in minutes.
+
+  - ``group_dest_node``: destination centroid-out indices, shape ``(num_groups,)``.
+  - ``group_link_mask``: enabled-link mask, shape ``(num_groups, num_links)``.
+  - ``od_origin_node``: origin centroid-in per OD record, shape ``(num_od,)``.
+  - ``group_od_index_padded``: padded OD indices, shape ``(num_groups, max_group_size)``.
+  - ``group_od_mask``: valid OD mask, shape ``(num_groups, max_group_size)``.
+
+- ``link_costs(graph, cost_parts, config)`` returns generalized costs in minutes,
+  shape ``(num_links,)``.
 
 Note: the OD grouping is an internal performance detail; scripts should not handle it.
 """
@@ -329,6 +334,9 @@ class AssignmentArtifacts:
     :param od_groups: OD grouping structure used to inject demand per group.
     :param cost_parts: Precomputed group-independent cost components.
     :param config: Assignment configuration used to build these artifacts.
+    :param cache_metrics: Preparation or cache-load diagnostics, when available.
+    :param provenance_payload_json: Serialized cache inputs, when available.
+    :param provenance_fingerprint: Identity of the cached inputs, when available.
     """
 
     graph: JaxGraph
@@ -345,13 +353,15 @@ class AssignmentResult:
     """Output of one assignment evaluation.
 
     :param theta: Dispersion parameter used (minutes).
-    :param link_flow: Total flow on each link (summed across all groups), shape (num_links,).
+    :param link_flow: Flow in graph link order, shape ``(num_links,)``, in
+        passengers per modeled period, summed over destination groups.
     :param link_cost: Base per-link generalized costs in minutes, shape (num_links,).
         Important: this is the group-independent base cost vector (ride/transfer/access penalties).
         Per-destination absorption safeguards (BIG_M on disallowed links) are applied inside the
         group loop and are not meaningful to report as a single global vector.
-    :param group_link_flow: Optional per-group link flows, shape (num_groups, num_links).
-        This is None by default to save memory.
+    :param group_link_flow: Flows by prepared destination-group order and
+        graph link order, shape ``(num_groups, num_links)``. This is
+        ``None`` unless requested.
     """
 
     theta: float
@@ -373,6 +383,17 @@ def prepare_assignment(
     With no explicit directory, ``PUBLIC_TRANSPORTATION_ASSIGNMENT_CACHE_DIR``
     enables caching. Policy is ``off``, ``auto``, ``refresh``, or ``readonly``
     and defaults to ``auto`` when a directory exists, otherwise ``off``.
+
+    :param scenario: Validated supply and OD coordinates, including a timetable.
+    :param config: Generalized-cost and connection rules.
+    :param cache_directory: Optional directory for the assignment cache.
+    :param cache_policy: Cache behavior; overrides the environment when supplied.
+    :param timetable_index: Optional canonical timetable index for the same
+        scenario.
+    :return: Graph, OD groups, cost components, and optional cache provenance.
+        Reuse these with different OD volumes in the same scenario OD order.
+    :raises ValueError: If a required timetable or cache directory is missing,
+        or the supplied inputs are invalid.
     """
     selected_directory = cache_directory or os.environ.get(
         "PUBLIC_TRANSPORTATION_ASSIGNMENT_CACHE_DIR"
@@ -496,7 +517,23 @@ def assign(
     theta: float | None = None,
     return_group_link_flows: bool = False,
 ) -> AssignmentResult:
-    """Evaluate the assignment model for a given OD-demand vector."""
+    """Route one OD vector over a previously prepared assignment graph.
+
+    :param od_values: One-dimensional passenger demand in
+        ``scenario.demand.records`` iteration order, not canonical
+        lexicographic order. Use one entry per prepared OD record.
+    :param artifacts: Output of ``prepare_assignment`` for those OD coordinates.
+    :param theta: Positive route-choice dispersion in generalized minutes;
+        ``None`` selects the configuration default.
+    :param return_group_link_flows: Include the destination-group-by-link
+        table in addition to network totals. This can use substantially
+        more memory.
+    :return: Graph-order link flows, group-independent generalized costs,
+        and optional group totals. Link flows represent traversals, not OD
+        totals or observed count rows.
+    :raises ValueError: If dispersion, demand shape, or graph dimensions
+        are incompatible.
+    """
     graph = artifacts.graph
     od_groups = artifacts.od_groups
     cost_parts = artifacts.cost_parts
@@ -631,7 +668,12 @@ def assign_from_scenario(
     theta: float | None = None,
     return_group_link_flows: bool = False,
 ) -> AssignmentResult:
-    """Convenience wrapper: prepare artifacts and assign in one call."""
+    """Prepare assignment artifacts and route demand in one call.
+
+    Supply demand in the scenario's OD record order. Dispersion and return
+    fields follow ``assign``. For repeated demand vectors on the same
+    network and OD coordinates, prepare once and call ``assign`` directly.
+    """
 
     artifacts = prepare_assignment(scenario, config)
     return assign(

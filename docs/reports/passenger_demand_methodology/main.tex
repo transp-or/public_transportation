@@ -1,0 +1,1195 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=25mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,booktabs,tabularx}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\U}{\mathcal{U}}
+\newcommand{\F}{\mathcal{F}}
+\setlength{\emergencystretch}{2em}
+
+\title{Passenger Demand Estimation from Public Transport Counts\\
+\large Implemented methodology in \code{public_transportation}}
+\author{}
+\date{Implementation reference: December 2026}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+The package estimates origin--destination demand from public transport
+observations by combining a scheduled assignment model with a conditional
+gravity model. Routing is prepared separately and held fixed during the
+gravity fit. The resulting sparse response converts candidate demand into
+expected measurement events, to which a count likelihood is applied. This
+report describes the supplied inputs, fitted quantities, and evidence
+that counts provide about OD demand.
+\end{abstract}
+\tableofcontents
+
+\section{Scope and estimation problem}
+\subsection{Journeys and observed events}
+The unit of demand is a passenger journey, indexed by origin stop, final
+destination stop, and desired departure interval. A journey may
+contain multiple vehicle legs. A journey starts at the first boarding and
+ends at the final alighting. Each leg generates a boarding and an alighting.
+Counts record those events at their observed locations and times.
+
+The estimation problem is to infer how many journeys connect origins
+and destinations from counts of the events those journeys generate.
+For example, a boarding count can combine passengers traveling to
+several destinations. The timetable and the demand model help determine
+how those journeys contribute to the observed counts.
+
+This report describes fixed-routing gravity estimation. The package also
+contains other entry points, including OD/theta variational inference and
+fixed-routing linear and block-coordinate estimation. Each uses its own
+parameterization or objective.
+
+\subsection{What the user supplies}
+\label{sec:user-inputs}
+
+\paragraph{The timetable and the journeys to be estimated.}
+The network and timetable \(\mathcal N\) describe the stops, the scheduled
+trips, and the order and times at which each trip visits its stops.
+The user selects the desired departure intervals \(\mathcal T=(I_t)_t\)
+and the candidate origin--destination pairs \(\mathcal P\). The bundled
+case template can generate pairs from the network or read a supplied
+pair list. A \emph{demand cell} \(j=(o,d,t)\) represents journeys from
+origin \(o\) to final destination \(d\) with a desired departure in
+interval \(I_t\). For example, the cell for \(O\) to \(D\) in the interval
+08:00--08:15 groups journeys whose passengers wish to leave \(O\) for
+\(D\) during those 15 minutes. The timetable and access rules determine
+which scheduled boardings can serve that cell.
+
+\paragraph{The counts used as evidence.}
+Each measurement row \(r\) contains an event definition \(E_r\) and a
+recorded count \(y_r\). For example, the event could be boarding at a
+particular stop on a scheduled departure, and the recorded count could
+be 100. The stop and time locate the event; the type specifies boarding
+or alighting. A trip or line identifier can help resolve the event.
+The observation time locates the count, while the desired departure
+interval groups the journeys being estimated.
+Write \(y=(y_r)_{r\in\mathcal M}\) for the vector of recorded counts,
+where \(\mathcal M=\{1,\ldots,m\}\) is the set of all \(m\) rows.
+The \emph{calibration set} \(\mathcal C\) selects the rows whose counts
+are used to estimate the model parameters. Its default is
+\(\mathcal C=\mathcal M\).
+
+\paragraph{Putting expected events on the count scale.}
+The \emph{observation scale} \(\rho>0\) is the multiplier that puts
+expected network events on the scale of the recorded counts.
+For example, if an independent audit finds
+that a counting system captures 90 percent of eligible events across
+the measurement rows, a predicted 100 events corresponds to a modeled
+mean of 90 before the numerical floor described in
+Section~\ref{sec:observation}.
+
+The user supplies \(\rho\), and the estimator holds it fixed during
+fitting. The package defaults to \(\rho=1\), the one-to-one scale for
+counts that cover the same events as the assignment. Choose any other
+value from independent evidence about the counting process, such as a
+comparison with manually verified counts. This distinction matters
+because fewer recorded events can reflect either lower demand or lower
+capture. The toy example assumes a common 90 percent capture rate for
+illustration and sets \(\rho=0.9\).
+
+\paragraph{Feasibility and route choice.}
+The feasibility rules \(\phi\) determine which cells have an itinerary
+that meets the declared conditions, such as limits on transfers,
+waiting, and journey duration. The routing cost settings \(\gamma\)
+express the penalties for travel and connections on a common scale.
+The routing dispersion \(\theta>0\) controls how strongly differences
+in these costs affect the relative probabilities of available paths.
+Together with the scheduled network, these inputs determine the routes
+used by journeys to a given destination
+(Section~\ref{sec:scheduled-network}).
+
+\paragraph{Productions, destination choice, and fixed demand.}
+The gravity specification \(\mathcal S\) determines the number of free
+journeys in each origin--departure group \(g=(o,t)\), and their allocation
+among feasible destinations. A reference production \(Q_g^{(0)}\) gives
+the starting scale for the group's free journeys. The specification
+can keep a supplied production fixed or estimate a multiplier for it.
+A supported \emph{unit-exposure} variant sets \(Q_g^{(0)}=1\) and
+estimates the group's volume through the production terms.
+
+A \emph{feature} is an input value or label associated with a demand cell
+that the gravity model uses to calculate demand. For example, journey
+time \(T_j\) and transfer count \(K_j\) describe travel to the destination
+in cell \(j\). The model combines them using coefficients to calculate
+the destination's \emph{utility}, a score that determines the destination's
+share of journeys relative to the alternatives. The utility uses journey
+time relative to a chosen time scale \(s_T>0\). Baseline attractiveness
+\(\alpha_j>0\) supplies a weight: raising it increases the destination's
+share with the other terms held fixed.
+
+Some specifications also use initial waiting time \(W_j\) or group labels
+that allow coefficients to differ by destination, zone, or period. Feature
+values are set before fitting. The specification declares which coefficients
+are fixed, estimated, or subject to a penalty (Section~\ref{sec:gravity}).
+Separately, the user can prescribe the demand \(f_j^{\rm fix}\) for
+particular cells, including zero values.
+
+\subsection{How the package prepares the inputs for fitting}
+\label{sec:prepared-inputs}
+
+\paragraph{Determine which demand cells can vary.}
+The workflow combines candidate pairs with departure intervals and
+checks which journeys the timetable and feasibility rules support.
+The resulting layout records \emph{free cells} \(\U\), whose volumes the
+fitted model generates; \emph{fixed-positive cells} \(\F_+\), whose
+positive volumes are prescribed; and \emph{fixed-zero cells} \(\F_0\),
+whose volumes are set to zero by input or structural policy. The
+workflow gives these cells and the measurement rows a consistent order
+so that each vector entry can be matched to its physical key.
+
+\paragraph{Translate a journey into expected contributions to the counts.}
+For each active cell, the prepared routing probabilities describe how
+one unit of demand moves through the network. Each measurement row
+collects the expected flow on the links associated with its event.
+This yields the assignment matrix \(A\): its entry \(A_{rj}\) is the
+stored expected contribution to measurement \(r\) from one additional
+journey in free cell \(j\), under the storage policy in
+Section~\ref{sec:measurement-projection}. The responses from the
+prescribed positive volumes are summed into the fixed offset
+\(c\). For proposed free demand \(x\), the expected mapped events are
+\[
+  z=Ax+c.
+\]
+The estimator keeps \(A\) and \(c\) fixed while it changes the gravity
+parameters.
+
+\paragraph{What the estimator adjusts.}
+The \emph{raw parameters} are the coordinates the optimizer varies. The
+model translates them into quantities such as journey-time coefficients
+and production multipliers. For each candidate raw parameter vector
+\(\eta\), the gravity model generates free demand \(x(\eta)\). The
+prepared assignment gives expected events \(Ax(\eta)+c\). The observation
+model converts those events into count means \(\mu(\eta)\), using the
+observation scale \(\rho>0\) and the lower bound \(\mu_{\min}>0\).
+
+The \emph{fitting problem} is to choose \(\eta\) to minimize a loss
+\(J(\eta)\). The loss combines a count term that measures how well the
+modeled means explain the recorded counts in \(\mathcal C\), any
+enabled auxiliary observation terms, and any specified parameter
+penalties. Section~\ref{sec:observation} gives the exact objective.
+The optimizer starts from the supplied raw parameter vector
+\(\eta^{(0)}\) and applies the configured budget and convergence rules.
+
+\paragraph{Implementation note.}
+Python callers can supply feature values directly. A case adapter, which
+converts application data into package inputs, can also derive them.
+The bundled template uses minimum journey time and minimum transfer count
+from its timetable feasibility evaluation. It can build a reference
+demand table by assigning a constant seed to each retained cell or
+expanding supplied pair-level seeds across departure intervals. It sums
+the free-cell seeds by origin and interval for reference productions,
+and by destination and interval for baseline attractiveness. The seeds
+set the reference values; the recorded counts \(y\) provide the count
+evidence used for fitting.
+
+In the Python API, \code{GravityObjectiveProblem} binds the features and
+model specification to the prepared assignment operator and ordered
+measurements. The estimation call also takes the compact OD layout,
+which orders the free and fixed-positive cells, the starting parameters,
+and the estimator settings. The template guide gives the scenario,
+time-bin, measurement, and fixed-demand CSV schemas.
+
+\subsection{Notation}
+The table collects the symbols used throughout the report. Local indices and
+coefficients are introduced where needed. A hat denotes a quantity at the
+returned fit.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+\(j=(o,d,t),\ g=(o,t)\) & OD-time cell and origin--departure group.
+Here \(o\) is the origin, \(d\) the final destination, and \(t\)
+the index of the desired departure interval \(I_t\). \\
+\(\U,\F_+,\F_0\) & Canonical sets of free, fixed-positive, and fixed-zero cells. \\
+\(r,\mathcal M,\mathcal C\) & Measurement row, all rows, and calibration rows. \\
+\(\eta,\eta^{(0)},\widehat\eta\) & Candidate, initial, and returned raw parameters. \\
+\(x(\eta),\widehat f\) & Generated free demand and fitted full-layout demand. \\
+\(A,c,z(\eta)\) & Free-cell response matrix, fixed-positive response
+offset, and expected mapped events. \\
+\(y,\mu(\eta),\widehat\mu,\varepsilon\) & Recorded counts, modeled means,
+fitted means, and residual vector \(\varepsilon=y-\widehat\mu\). \\
+\(J(\eta),\widehat J,\widehat g\) & Objective, objective value at the fit,
+and objective gradient at the fit. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Scheduled network, feasibility, and route choice}
+\label{sec:scheduled-network}
+\subsection{From a timetable to feasible journeys}
+The toy example in Section~\ref{sec:worked-example} follows travel from
+origin \(O\) in a single desired departure interval \(I_t\). A passenger
+can board a scheduled vehicle at \(O\), ride to a later stop, and
+continue on the same vehicle, transfer, or finish the journey. The
+assignment graph represents that sequence explicitly. A node can
+represent a scheduled arrival or departure at a stop; an edge describes
+a possible step, such as riding between stops, waiting for a connection,
+or leaving the network at the destination. We call the graph
+\emph{time-expanded} because events at the same stop and different times
+occupy separate nodes.
+
+The \emph{access window} specifies the eligible boarding times for a
+desired departure interval \(I_t\). For example, for an 08:00--08:15
+interval, a rule allowing boarding up to five minutes after the end of
+the interval makes an 08:18 departure eligible. The journey still
+belongs to the 08:00--08:15 demand cell. The timetable \(\mathcal N\),
+departure intervals \(\mathcal T\), and feasibility rules \(\phi\)
+determine the feasible cells among the candidate pairs \(\mathcal P\)
+and intervals. The rules also supply declared transfer, waiting, and
+journey-duration limits. Structural-zero reason codes record the
+rule responsible when preprocessing assigns zero demand by policy.
+
+\subsection{Destination-conditioned route choice}
+Let \(D_1\) be one of the destinations in the toy example. For journeys
+to \(D_1\), the question is how their demand divides between the
+available routes.
+A \emph{routing group} \(q\) collects cells that use the same
+destination node \(v_q\) and the same prepared routing probabilities.
+For the ideal equations,
+let \(\mathcal E_q\) be the admissible edges on continuations to \(v_q\).
+Each edge \(e=(v,w)\), from node \(v\) to node \(w\), has a generalized
+cost \(w_e^{(q)}\) determined by the prepared graph and cost settings
+\(\gamma\). The \emph{value} \(V_v^{(q)}\) summarizes the costs of the
+remaining continuations from \(v\), with a lower value for more attractive
+continuations. It is computed backward from the destination, where
+the remaining cost is zero. Given the value at each possible next node,
+\(P_e^{(q)}\) gives the probability of choosing edge \(e\) at its tail.
+The dispersion \(\theta\) sets the scale at which differences in the
+continuation costs change these probabilities:
+\begin{align}
+ V_{v_q}^{(q)} &= 0,\\
+ V_v^{(q)} &=
+ -\theta\log\!\sum_{e=(v,w)\in\mathcal E_q}
+       \exp[-(w_e^{(q)}+V_w^{(q)})/\theta],\\
+ P_e^{(q)} &=
+ \frac{\exp[-(w_e^{(q)}+V_w^{(q)})/\theta]}
+ {\displaystyle\sum_{e'=(v,w')\in\mathcal E_q}
+       \exp[-(w_{e'}^{(q)}+V_{w'}^{(q)})/\theta]}.
+ \label{eq:routing}
+\end{align}
+The ideal recursion applies to nonterminal nodes. For the toy
+example, use supplied route probabilities: from \(O\) to \(D_1\), the
+two routes have probabilities \(3/4\) and \(1/4\). The first uses the
+measured boarding event \(m_1\); both reach the measured alighting
+event \(m_2\).
+
+\paragraph{Numerical implementation.}
+The effective edge mask identifies edges that can carry flow for the
+routing group. The implementation enables egress to the specified
+destination and applies destination absorption rules so that journeys
+terminate there. In the value recursion, nodes with a nonfinite
+log-sum-exp receive a finite sentinel cost of \(10^6\).
+Both numerical kernels use \(\theta_{\rm num}=\max(\theta,10^{-3})\).
+The probability kernel clips link utilities to \([-10^3,10^3]\)
+before normalization and clips the resulting log probabilities to
+\([-80,0]\). This last step can give a masked edge a tiny stored value.
+The loading mask sets the flow on every disabled edge to zero.
+
+Let \(q(j)\) be the routing group assigned to cell \(j\). Propagate
+one unit of mass from its assignment origin using the prepared
+probabilities and loading mask for \(q(j)\). Denote the resulting
+expected flow on edge \(e\) by \(L_{ej}\). These unit responses are fixed
+as the gravity parameters vary. The routing group \(q(j)\) determines
+the path distribution; the origin--departure group \(g=(o,t)\) in
+Section~\ref{sec:gravity} determines the destination-choice denominator.
+
+\section{Sparse assignment and measurement projection}
+\label{sec:measurement-projection}
+The two routes to \(D_1\) give a direct interpretation of one matrix
+entry. Per journey from \(O\) to \(D_1\), the expected contribution is
+\(0.75\) boarding events at \(m_1\) and one alighting event at \(m_2\).
+Section~\ref{sec:scheduled-network} defines the expected link flows
+\(L_{ej}\) per journey. The projection coefficient \(H_{re}\) specifies
+how edge \(e\) contributes to measurement row \(r\).
+For example, a row that collects the access edges for a boarding event
+counts passengers at their first boarding. The projected unit response
+is \(\bar a_{rj}=\sum_e H_{re}L_{ej}\). Thus \(H\) defines the count
+channels, and \(L\) relates them to journeys through the network.
+
+With sparse storage tolerance
+\(\tau_A\geq 0\) (\code{zero_tolerance}), the scheduled sharded builder
+retains free-cell coefficients whose magnitude exceeds \(\tau_A\).
+It accumulates the fixed-positive projections in a separate branch.
+Write \(\mathbf{1}\{\cdot\}\) for the indicator of the stated condition:
+\begin{align}
+ A_{rj}&=\bar a_{rj}\,\mathbf{1}\{|\bar a_{rj}|>\tau_A\}
+ \quad(j\in\U),&
+ c_r&=\sum_{j\in\F_+}\bar a_{rj}f_j^{\rm fix},\\
+ z(\eta)&=A x(\eta)+c.
+ \label{eq:assignment}
+\end{align}
+Here \(x(\eta)\in\R^{|\U|}\) contains the free demand, and \(z(\eta)\in\R^m\)
+contains the expected mapped events. Fixed-zero cells contribute zero.
+The coefficients \(H\) and \(L\) describe the composition of the response;
+the implementation can construct \(A\) and \(c\) directly in sparse form.
+
+The response can be prepared once and reused for different gravity
+parameters. In the toy example the two free destinations are \(D_1\)
+and \(D_2\); the third, \(D_3\), has a prescribed volume. Its eight journeys
+contribute eight events to \(m_1\) and zero to \(m_2\). Their contribution
+is the fixed offset \(c=(8,0)^{\mathsf T}\); changing the split between
+\(D_1\) and \(D_2\) changes the free term \(Ax\). A stored offset supports
+reporting the combined fixed contribution by measurement. Attribution to
+individual fixed OD cells requires their per-cell coefficients.
+
+\input{gravity_variants}
+
+\section{Observation model and objective}
+\label{sec:observation}
+\subsection{From expected events to count means}
+An assignment gives expected events \(z_r(\eta)\) on the modeled
+network. The modeled count mean \(\mu_r(\eta)\) is the expected value on the
+scale of the observations. In the ordinary count model, the positive
+observation scale \(\rho\) multiplies the expected events and the
+positive numerical floor \(\mu_{\min}\) sets a minimum mean:
+\[
+ \mu_r(\eta)=\max\{\mu_{\min},\rho z_r(\eta)\}.
+\]
+For example, the trial demand in Section~\ref{sec:worked-example}
+produces \(108\) boarding events at \(m_1\). With \(\rho=0.9\) the
+modeled mean is \(97.2\), which is compared with the recorded value of
+\(100\).
+
+\paragraph{Why use a positive floor?}
+The Poisson and negative-binomial log likelihoods in the next subsection
+both contain a term \(y_r\log\mu_r\). For a positive observed count
+\(y_r\), a zero modeled mean gives zero probability to that observation
+and a log likelihood of \(-\infty\). The floor gives the likelihood a
+positive mean at which to evaluate that row. The package sets
+\code{mean_floor} to \(10^{-9}\) by default: a fixed, small positive
+constant in modeled count units. Its value is independent of the data
+and stays fixed during fitting. Callers can supply another finite
+positive value. Keep it small relative to the count means of practical
+interest and check sensitivity if it is changed.
+
+\paragraph{When can it affect demand?}
+Above the floor, the likelihood uses the scaled mean directly. At or
+below the floor, the fitting code evaluates the row at \(\mu_{\min}\)
+and sets the derivative through its count mean to zero. A positive
+observed count paired with this tiny mean can give a poor likelihood
+contribution. In this region, the fitting gradient assigns zero weight
+to changes in that row's unfloored mean. The floor can therefore affect
+the fitted demand when it is active during optimization. The toy
+example's means are well above the default floor at the supplied point
+and at the fitted solution. If a positive-count row lies on the floor,
+check the measurement mapping and the feasible demand that can reach
+it. Physical support is checked separately from the likelihood safeguard.
+
+\subsection{Count likelihood and calibration}
+A count likelihood gives the probability of observing \(y_r\) at a
+candidate modeled mean \(\mu_r\). Both supported likelihoods use the
+same mean from the assignment and observation model. They differ in
+the amount of variation they allow around that mean. This changes how
+the fit balances discrepancies across rows and can change the estimated
+demand.
+
+\paragraph{Poisson.}
+The Poisson model is a starting point for counts generated by
+approximately independent events at a given expected rate. Its variance
+equals the mean \(\mu_r\). It is appropriate when the residual
+variability among comparable counts is consistent with that variance.
+The toy fit uses Poisson to illustrate calibration with this assumption.
+
+\paragraph{Negative binomial.}
+Comparable trips or days may have different underlying event rates even
+when the model gives them the same mean. For example, service conditions
+or passenger volumes can vary across days. The negative binomial can
+represent the resulting extra count variability, called
+\emph{overdispersion}. Its variance is
+\[
+  \operatorname{Var}(Y_r\mid\mu_r,r_{\rm NB})
+  = \mu_r+\frac{\mu_r^2}{r_{\rm NB}},
+\]
+where \(Y_r\) is the random count corresponding to the recorded value
+\(y_r\), and \(r_{\rm NB}>0\) is the \emph{size} parameter. Smaller size
+means greater extra variance. At a mean of 100, Poisson variance is
+100, while negative-binomial variance with size 20 is 600. As
+\(r_{\rm NB}\) grows, the negative binomial approaches Poisson.
+The size governs count variability; the routing dispersion \(\theta\)
+governs route choice.
+
+\paragraph{Setting or estimating the size.}
+The model specification calls this parameter \code{dispersion}.
+For negative-binomial counts, the user can supply a positive
+\code{fixed_value} with scope \code{fixed}, for example from comparable
+historical counts or for a sensitivity analysis. With scope
+\code{global}, the optimizer estimates one shared size jointly with
+the demand parameters. Let \(a_{\rm NB}\) denote its raw coordinate.
+The parameter layout transforms it to
+\(r_{\rm NB}=\log(1+\exp a_{\rm NB})+\epsilon_{\rm pos}\), where
+\(\epsilon_{\rm pos}\) is a small positive constant (\(10^{-6}\) by
+default). The starting raw coordinate initializes the optimizer;
+report the resulting size on its physical scale.
+
+\paragraph{Choosing and assessing the likelihood.}
+Compare the two families with the same demand specification and
+calibration rows. Inspect residual spread among rows with comparable
+means: variation across stops with very different means can be large
+under either family. Persistent extra spread under Poisson motivates
+the negative binomial. Compare predictive log likelihood on withheld
+groups when available (Section~\ref{sec:assessment}). Systematic
+overprediction or underprediction by line, stop, or period calls for
+checking the mean model and the measurement mapping. The
+negative-binomial size describes extra variation around the mean;
+dependence between rows is a separate consideration.
+
+A Boolean calibration mask implements the row selection \(\mathcal C\);
+predictions cover the full row set. The scheduled builder also checks
+that the modeled demand can produce each positive boarding count under
+its declared boarding mapping.
+
+\subsection{Optional extensions}
+\paragraph{Why include an additive flow block?}
+Suppose the OD layout covers journeys departing during a study window
+that starts at 08:00. A passenger who boarded at 07:55 can alight at
+08:10 and contribute to a count in that window. An \emph{additive
+block} represents a group with its own flow volumes and response to
+the measured events. In this example, an initial-onboard block
+represents passengers already on board at the start of the window.
+Its unknown volumes are estimated, while the fixed offset \(c\)
+collects the responses of prescribed OD volumes.
+
+\paragraph{How the flows are fitted.}
+For each block \(b\) in the enabled set \(\mathcal B\), the caller
+supplies a response matrix \(B_b\) in measurement-row order. Its
+columns give the expected contribution to each row from one unit of
+each block flow. Let \(\eta_b\) be the block's raw coordinates within
+the overall vector \(\eta\), and \(h_b(\eta)\) its vector of flows.
+The built-in parameterizations use one raw coordinate per flow or
+a shared set of coordinates mapped to flow scores by a supplied
+basis matrix \(P_b\):
+\[
+ h_b(\eta)=\operatorname{softplus}(\eta_b)+\epsilon_b
+ \quad\text{or}\quad
+ h_b(\eta)=\operatorname{softplus}(P_b\eta_b)+\epsilon_b .
+\]
+Here softplus, \(\operatorname{softplus}(a)=\log(1+\exp a)\), acts
+entry by entry, and the positive constant \(\epsilon_b\) is added
+to every flow. The estimator varies the gravity parameters and the
+block parameters together. The response \(B_b h_b(\eta)\) adds to
+the routed OD response before the count likelihood is evaluated
+at the combined mean. An optional block penalty
+\(\tfrac12\lambda_b\lVert\eta_b\rVert_2^2\), with strength
+\(\lambda_b\geq 0\), acts on its raw coordinates and enters the
+same objective.
+
+\paragraph{When the counts can distinguish the sources.}
+Consider two measurement rows, one boarding and one alighting. Write
+\(x_{\rm OD}\) for the volume of one ordinary OD flow and \(h_{\rm on}\)
+for the volume of an initial-onboard flow. Suppose one ordinary
+journey contributes one event to each row, and one onboard passenger
+contributes an alighting event. With unit observation scales, an
+inactive floor, and zero fixed offset for this illustration, the
+modeled means are
+\[
+ \begin{pmatrix}\mu_{\rm board}\\ \mu_{\rm alight}\end{pmatrix}
+ =
+ \begin{pmatrix}1\\1\end{pmatrix}x_{\rm OD}
+ +
+ \begin{pmatrix}0\\1\end{pmatrix}h_{\rm on}
+ =
+ \begin{pmatrix}x_{\rm OD}\\ x_{\rm OD}+h_{\rm on}\end{pmatrix}.
+\]
+With both rows in calibration, the boarding row informs \(x_{\rm OD}\)
+and the difference between the two means identifies \(h_{\rm on}\)
+in this illustrative response. With the alighting row alone and
+both flows free to vary, its mean depends on their sum. Transferring
+a unit between them preserves that mean.
+
+In a larger model, separation depends on the patterns that changes
+in gravity demand and block flows produce across the calibration
+rows. Distinct patterns provide information about the split.
+When the patterns nearly coincide, restrictions from a supplied
+basis or parameter penalties can stabilize the split, and its
+interpretation then depends on those modeling assumptions as well
+as the counts. Section~\ref{sec:assessment} discusses the local
+information available about estimated demand.
+
+\paragraph{Observation scales.}
+A row scale \(s_r\) allows, for example, separate scale factors for
+boarding and alighting. The supplied \(\rho\) sets the overall
+observation scale introduced in Section~\ref{sec:user-inputs}.
+
+\paragraph{Why use journey classes?}
+Independent evidence about the counting process may support different
+levels of capture across groups of journeys. A \emph{journey latent
+class} represents an unobserved group with a shared multiplier for
+its contribution to measured events. For each class \(l\), its
+probability \(\pi_l\) is its share of journeys, and its effect
+\(\omega_l>0\) is its measurement multiplier. The aggregate model
+assumes independent class memberships across journeys and uses their
+probability-weighted average
+\[
+ k(\eta)=\sum_l \pi_l\omega_l,\qquad \sum_l\pi_l=1.
+\]
+For instance, a reference class containing 80 percent of journeys
+with effect \(1\) and a second class containing 20 percent with
+effect \(0.5\) give \(k=0.9\). The class model uses the prepared route
+response for these flows. The configured count likelihood evaluates
+one aggregate mean per row.
+
+\paragraph{Setting or fitting the class parameters.}
+The caller declares the number of classes and a reference class.
+Class probabilities can be supplied as positive shares that sum to
+one, and effects as positive multipliers anchored at one for the
+reference class. The specification can also fit either vector, or
+both, jointly with the gravity parameters. Each fitted vector adds
+one raw coordinate per class other than the reference. For fitted
+probabilities, the package forms a score called a \emph{logit} for each
+class. It sets the reference score to zero and bounds the other scores
+using a scaled hyperbolic tangent. A softmax converts the scores into
+class shares. For fitted effects, it exponentiates
+bounded log effects, with zero log effect for the reference class.
+An optional ridge penalty applies to the raw class parameters.
+
+\paragraph{How the class scale differs from the overall scale.}
+The class scale \(k(\eta)\) multiplies the sum of the routed free OD
+response and the additive flows. The model adds the fixed OD response
+\(c_r\) afterward. The overall scale \(\rho\) and row scale \(s_r\)
+then multiply the entire row, including \(c_r\). Together these
+extensions give a scaled mean before flooring,
+\(\widetilde\mu_r(\eta)\), and a final count mean \(\mu_r(\eta)\):
+\begin{align}
+ \widetilde\mu_r(\eta)
+ &= \rho s_r\left[
+ k(\eta)\left((Ax(\eta))_r+
+         \sum_{b\in\mathcal B}(B_b h_b(\eta))_r\right)+c_r\right],\\
+ \mu_r(\eta) &= \max\{\mu_{\min},\widetilde\mu_r(\eta)\}.
+ \label{eq:mean}
+\end{align}
+With an empty block set and unit scales \(s_r=k=1\), this gives the
+ordinary count model used for the toy fit.
+
+\paragraph{What the aggregate counts can identify.}
+At a given demand and observation scale, any two sets of class shares
+and effects with the same \(k\) give the same count means and the same
+count likelihood. For example, equal class shares with effects \(1\)
+and \(0.8\) give the same \(k=0.9\) as the 80/20 example above. The
+reference convention anchors the parameters; evidence about the
+individual classes requires additional assumptions or data.
+Even \(k\) can trade off against demand: if the specification permits
+the free routed and additive responses to grow by a common factor and
+allows \(k\) to fall by the reciprocal factor, the count means stay
+the same. Use external
+information to justify the class structure, and report the aggregate
+scale separately from the prescribed or fitted class breakdown.
+
+\paragraph{Auxiliary evidence on journey attributes.}
+Boarding and alighting counts describe events at particular places and
+times. A sample of journeys can add evidence about the journeys
+themselves, such as their in-vehicle duration or number of transfers.
+Two candidate OD patterns can produce similar boarding counts and
+imply different journey-duration distributions. A duration histogram
+can help distinguish those patterns when their predicted shares differ.
+
+A \emph{stratum} is a group of journeys for which the model evaluates
+a separate histogram. For example, morning and afternoon departures
+can form two strata. Within each, a \emph{bin} is a range of attribute
+values, such as durations under 15 minutes and durations of at least
+15 minutes. The stratum selects the journeys to group together; the
+bin records which range their attribute falls into. An auxiliary
+observation channel connects the observed histogram to a prediction
+for the same strata and bins.
+
+\paragraph{Predicting the histogram.}
+For an enabled auxiliary channel \(h\), let \(n_{hs\ell}\) be the
+observed histogram count in bin \(\ell\) of stratum \(s\). Let \(n_h\)
+collect its counts. To form the prediction, assign each route to its
+stratum and attribute bin and contribute its probability to that
+category for its OD cell. The supplied response \(G_h\) stores these
+route-weighted contributions per free journey. Multiplying by the
+candidate demand \(x(\eta)\) converts them to expected journey
+volumes. The offset \(d_h\) supplies the combined bin contributions
+from prescribed demand. The resulting vector \(v_h(\eta)\) contains
+these expected volumes, called \emph{bin masses}.
+
+For example, suppose one OD cell contributes 100 morning journeys
+through two routes. The 10-minute route has probability \(0.7\)
+and contributes 70 journeys to the short bin; the 20-minute route has
+probability \(0.3\) and contributes 30 journeys to the long bin.
+The prediction preserves the contribution of each route to its own
+bin. With this cell supplying the entire morning stratum, the
+predicted shares are 70 and 30 percent. In general, sum the
+contributions from all cells before dividing by each stratum's own
+total. The implementation guards the denominator with the mass floor
+\(\epsilon_{\rm mass}=10^{-30}\):
+\[
+ v_h(\eta)=G_h x(\eta)+d_h,\qquad
+ p_{hs\ell}^{\rm aux}(\eta)=
+ \frac{v_{hs\ell}(\eta)}
+ {\max\{\epsilon_{\rm mass},\sum_{\ell'}v_{hs\ell'}(\eta)\}}.
+\]
+Above the mass floor, \(p_{hs\ell}^{\rm aux}\) is the bin share within
+its stratum. A positive observed bin requires modeled support.
+
+\paragraph{How the histogram enters the fit.}
+The multinomial likelihood compares the observed allocation of a
+fixed sample total with the predicted shares. For example, if a
+morning sample of 20 journeys records 12 short and 8 long trips,
+it is compared with the predicted 70/30 split, which implies
+expected sample counts of 14 and 6. Within-stratum normalization
+lets this sample inform the mix of journeys; the sample size
+determines how much evidence the histogram contributes under the
+chosen likelihood.
+
+The package also supports a Dirichlet--multinomial likelihood for
+extra variability in the bin shares, using a supplied concentration
+or effective sample size. A tempered multinomial scales the
+multinomial log likelihood by a supplied factor from zero to one.
+The likelihood calculation guards probability or concentration
+factors with a floor of \(10^{-30}\). A stratum with zero predicted
+mass and zero observed counts contributes zero.
+
+At every candidate demand, the estimator recomputes the predicted
+shares and adds the channel log likelihood to the count log
+likelihood. Equation~\eqref{eq:objective} gives the objective to
+minimize. Document the attribute units, bin boundaries, stratum
+definitions, and how the sample was drawn. When the sample and the
+network counts share observations, account for that overlap when
+choosing how much weight to give the auxiliary evidence.
+
+\subsection{Fitted criterion}
+For each candidate \(\eta\), the estimator evaluates how well its
+count means and any auxiliary predictions explain the calibration
+data. The objective \(J(\eta)\) combines the negative log likelihoods
+with the specified parameter penalties, so the optimizer seeks smaller
+values. The toy fit uses the count term alone.
+
+Let \(\mathcal H\) be the enabled auxiliary channels and
+\(\ell_h(n_h;\eta)\) their channel log likelihoods. Let \(p_{\rm Y}\)
+be the chosen count probability mass function, with family parameter tuple
+\(\chi(\eta)\) (empty for Poisson and containing \(r_{\rm NB}(\eta)\) for
+negative binomial). Let \(\mathcal R_{\mathcal S}\) sum the configured
+regularization contributions. The criterion is
+\begin{equation}
+ J(\eta)=-\sum_{r\in\mathcal C}\log p_{\rm Y}
+          \bigl(y_r;\mu_r(\eta),\chi(\eta)\bigr)
+         -\sum_{h\in\mathcal H}\ell_h(n_h;\eta)+\mathcal R_{\mathcal S}(\eta).
+ \label{eq:objective}
+\end{equation}
+\paragraph{Why regularize?}
+Several OD patterns can give nearly the same predicted counts.
+In directions where the predicted counts change little, a flexible
+model can make large adjustments to production or destination effects
+in response to small fluctuations in recorded counts. A penalty
+favors solutions closer to a declared reference in those directions.
+For example, shrinking an extra destination utility effect toward
+zero favors the baseline destination shares. The resulting OD
+estimates reflect both the count evidence and the modeling assumptions.
+The toy fit uses \(\mathcal R_{\mathcal S}=0\) for its single
+destination contrast.
+
+\paragraph{Choosing penalty strengths.}
+For a penalized block \(b\), let \(\zeta_b(\eta)\) denote the vector
+of coordinates or effects to which the penalty is applied. A ridge
+penalty adds
+\[
+ \frac{\lambda_b}{2}\lVert\zeta_b(\eta)\rVert_2^2,
+\]
+where \(\lambda_b>0\) is the penalty strength. A larger strength
+makes a departure of the same size from zero more costly in the
+objective. The model specification supplies the strengths and the
+estimator holds them fixed during the fit. For grouped gravity
+effects, ridge can act on the expanded effects after applying their
+constraints. Additive blocks and journey latent-class models
+penalize their raw coordinates. Choose the strength on the scale of
+the quantity actually penalized.
+
+For example, suppose a single log effect has a zero-centered
+Gaussian prior with standard deviation \(\sigma=0.25\).
+Its negative log prior, up to an additive constant, is a ridge
+penalty with \(\lambda_b=1/\sigma^2=16\). This choice says what
+size of log effect is plausible before seeing the calibration
+counts. When choosing a strength for prediction, compare a small
+range using grouped holdout, and examine how the OD estimates change
+across strengths with similar predictive scores. A separate test
+set can assess predictive performance after tuning.
+
+\paragraph{When the fit is a MAP estimate.}
+If the data terms together represent the log likelihood of the
+stated probability model and
+\(\mathcal R_{\mathcal S}(\eta)=-\log p(\eta)+\text{constant}\) for
+a specified prior density \(p(\eta)\), Equation~\eqref{eq:objective}
+is the negative log posterior up to an additive constant. A
+minimizer is then a \emph{maximum a posteriori} (MAP) estimate in
+the stated parameter coordinates. A Gaussian ridge interpretation
+can be placed on the penalized coordinates or on a constrained
+effect space. State the space in which the prior and mode are
+defined when reporting a transformed parameter. The numerical
+convergence check establishes local stationarity of the fitted
+point; the MAP interpretation concerns maximization of the stated
+posterior.
+
+With deliberately weighted terms or dependent evidence combined as
+separate likelihood terms, the objective gives a penalized
+composite-likelihood estimate. A generalized posterior
+interpretation requires specifying that construction. With
+\(\mathcal R_{\mathcal S}=0\), fitting reduces to likelihood or
+composite-likelihood optimization within the chosen gravity family.
+
+\section{Numerical estimation and convergence}
+\subsection{Computing the gradient}
+The optimizer proposes parameter values and needs both \(J(\eta)\)
+and its \emph{gradient}: one derivative for each raw parameter, measuring
+the local change in the objective as that parameter changes. In the toy
+fit, raising the destination contrast shifts journeys from \(D_2\) to
+\(D_1\). It lowers the boarding mean and raises the alighting mean.
+The gradient combines the two effects using the likelihood.
+
+A forward calculation takes a change in demand through \(A\) to obtain
+changes in the mapped events. The \emph{adjoint} calculation works in
+the other direction: it uses \(A^{\mathsf T}\) to pass count
+sensitivities back to the free demand cells, then uses the demand
+model to obtain parameter sensitivities. The implementation adds direct
+parameter and auxiliary derivatives separately. It also supports batched
+forward differentiation, which evaluates several parameter directions
+together. The optional measurement branch uses reverse-mode automatic
+differentiation through its observation equations. The fitting paths use
+response sensitivity \(\mathbf{1}\{\widetilde\mu_r(\eta)>\mu_{\min}\}\)
+through the floor in Equation~\eqref{eq:mean}; its value is zero at
+and below the floor.
+
+\subsection{Choosing an optimizer}
+The public gravity estimator defaults to Biogeme TR--BFGS. A
+\emph{trust region} limits a trial step to a neighborhood in which
+the optimizer's local approximation to the objective is expected to
+be useful. The Biogeme integration uses the same scale-aware gradient
+test internally as the package uses for final acceptance. It also
+saves optimizer state when checkpointing is enabled, so a compatible
+restart can continue from that state. These features make it the
+production choice.
+
+Select SciPy L--BFGS--B explicitly to reproduce a SciPy workflow,
+check compatibility, or compare the solvers on a particular problem.
+SciPy resumes from the saved parameter vector and starts a fresh
+history of curvature information. Both solvers use the same prepared
+assignment and objective-and-gradient computation. For a comparison,
+start them from the same raw parameters with the same convergence
+scales, tolerances, and iteration budget. Use separate checkpoints:
+each optimizer has its own restart format.
+
+\subsection{Scale-aware stopping and final acceptance}
+The scaled-gradient test expresses the local objective change
+associated with a typical parameter change relative to a typical
+objective magnitude. Let \(i\) index raw parameters,
+\(\widehat g=\nabla_\eta J(\widehat\eta)\), and
+\(\widehat J=J(\widehat\eta)\). The positive settings
+\(\mathrm{typx}_i\) and \(\mathrm{typf}\) provide minimum reference
+magnitudes for parameter \(i\) and the objective, respectively.
+For a normal optimizer return, the package accepts the fit when the
+largest relative gradient component \(G\) meets the configured
+tolerance \(\varepsilon_g>0\):
+\begin{equation}
+ G(\widehat\eta)=
+ \max_i\frac{|\widehat g_i|\max(|\widehat\eta_i|,\mathrm{typx}_i)}
+             {\max(|\widehat J|,\mathrm{typf})}
+ \ \leq\ \varepsilon_g,
+ \label{eq:convergence}
+\end{equation}
+
+Biogeme evaluates this relative test at its iterates. SciPy's native
+gradient tolerance applies to the magnitude of the projected gradient
+in optimizer coordinates; SciPy can also stop when the objective
+changes by a sufficiently small amount. For example, a raw gradient
+component of \(0.01\), an effective parameter magnitude of \(1\), and
+an objective denominator of \(10^6\) give a scaled component of
+\(10^{-8}\). That component passes a relative tolerance of \(10^{-4}\)
+while its raw magnitude exceeds the same numerical gradient threshold.
+The comparison depends on the objective and parameter scales.
+Multiplying the objective and \(\mathrm{typf}\) by the same positive
+factor also multiplies the gradient by that factor, preserving \(G\).
+
+The package evaluates Equation~\eqref{eq:convergence} for both
+optimizers and retains the solver's termination message as a
+diagnostic. Time-budget stops retain their own status. For other
+returns, the package assigns converged status when \(G\) meets the
+tolerance and iteration-limit status when it exceeds the tolerance.
+A small \(G\) measures local stationarity; the next section assesses
+agreement with the counts.
+
+\subsection{Setting the convergence scales}
+Choose and document both scales before fitting:
+\begin{description}
+\item[Objective scale (\code{typical_objective_scale}).]
+Evaluate \(J(\eta^{(0)})\) at the exact starting raw parameters.
+A practical choice is
+\(\mathrm{typf}=\max\{|J(\eta^{(0)})|,J_{\rm floor}\}\), with a
+documented positive \(J_{\rm floor}\) in objective units. This floor
+sets a reference magnitude in the convergence denominator; the
+count-mean floor in Section~\ref{sec:observation} acts on predicted
+counts. Keep \(\mathrm{typf}\) fixed for the fit and base it on the
+starting problem. Increasing it decreases \(G\) when the objective
+denominator is set by this scale.
+\item[Parameter scales (\code{typical_parameter_scales}).]
+Use a positive typical magnitude for each raw coordinate in
+parameter order. For example, a factor-of-two change in a production
+multiplier corresponds to a change of \(\log 2\) in its log
+coordinate. One scalar is suitable when the coordinates share a
+meaningful common scale. Increasing a coordinate's scale increases
+its gradient component when that scale exceeds the magnitude of
+the coordinate.
+\end{description}
+The public API provides unit scales as generic fallbacks. The
+bundled case template asks the user to supply and justify both
+scales. These settings govern the convergence test; the statistical
+objective in Equation~\eqref{eq:objective} stays the same.
+
+\section{Validation and OD identifiability}
+\label{sec:assessment}
+Validation separates three questions: how closely the fitted model
+reproduces the counts used in fitting, how well it predicts withheld
+groups, and how strongly the count evidence constrains the OD estimates.
+
+\subsection{Agreement with the calibration counts}
+Calibration scores describe how closely the fitted model reproduces the
+measurement rows used to estimate its parameters. The predictions combine
+OD demand, assignment, observation scales, and any fixed or additive
+components. Read the scores as evidence about that combined prediction.
+
+For a scored row set \(\mathcal V\), put \(n=|\mathcal V|\),
+\(\widehat\mu_r=\mu_r(\widehat\eta)\), and let
+\(\widehat\sigma_r^2\) be the variance under the fitted count family.
+The residual, mean absolute error, and root mean square error are
+\[
+ \varepsilon_r=y_r-\widehat\mu_r,\qquad
+ \mathrm{MAE}=\frac{1}{n}\sum_{r\in\mathcal V}|\varepsilon_r|,
+ \qquad
+ \mathrm{RMSE}=\sqrt{\frac{1}{n}\sum_{r\in\mathcal V}\varepsilon_r^2}.
+\]
+A positive residual indicates underprediction; a negative residual
+indicates overprediction. Compare observed and modeled totals for overall
+bias, then inspect signed residuals by stop, line, direction, or time
+period: errors of opposite sign can cancel in a total. MAE gives the
+average absolute miss in count units. RMSE has the same units and gives
+larger misses more influence. When RMSE is much larger than MAE, inspect
+the rows with the largest misses. Weighted RMSE averages squared errors
+using row weights before taking the square root; the full-data adequacy
+report weights each row by the inverse of its modeled count variance.
+
+A \emph{standardized residual}, \(\varepsilon_r/\widehat\sigma_r\),
+expresses the miss in modeled standard deviations. For the toy fit in
+Section~\ref{sec:worked-fit}, the observed boarding count is \(100\) and
+the fitted mean is \(97.798\). The miss is about \(2.20\) events, or
+\(2.20/\sqrt{97.798}\approx 0.22\) Poisson standard deviations. At the
+same mean, a negative-binomial model assigns a larger standard deviation,
+so the same raw miss has a smaller standardized magnitude. Use the
+report's threshold exceedances to flag rows for inspection and grouped
+summaries to look for persistent patterns.
+
+\emph{Deviance} measures the likelihood discrepancy relative to a
+separate mean equal to the observed count in each row. For Poisson counts the
+deviance is
+\(2\sum_{r\in\mathcal V}[y_r\log(y_r/\widehat\mu_r)-(y_r-\widehat\mu_r)]\),
+with \(0\log(0/\widehat\mu_r)=0\). Lower deviance means closer agreement
+when comparing predictions on the same rows with the same likelihood
+family and, where applicable, dispersion. The toy fit's deviance of about
+\(0.0514\) summarizes agreement on its two calibration rows; the residuals
+show how that agreement is distributed across the rows.
+\subsection{Prediction on withheld groups}
+A holdout evaluation tests predictions for groups of observations
+set aside before fitting. For example, holding out a whole vehicle
+trip keeps its sequence of counts together. Partition whole groups to obtain
+disjoint calibration and holdout row sets \(\mathcal C\) and
+\(\mathcal V_{\rm hold}\). Refit Equation~\eqref{eq:objective} on
+\(\mathcal C\); denote its returned parameters by \(\widehat\eta_{\mathcal C}\). Score
+\(\mu_r(\widehat\eta_{\mathcal C})\) separately on \(\mathcal C\) and
+\(\mathcal V_{\rm hold}\). Groups may be vehicle journeys, stops, lines,
+directions, time blocks, or user-defined labels. Keep withheld outcomes
+separate from input construction and tuning.
+
+Choose the groups to match the intended use: withholding whole trips
+tests prediction on unseen trips, while withholding a time block tests
+prediction for that block. Compare the two sets of scores together with
+their row counts and residual patterns. A marked deterioration on the
+holdout suggests investigating overfitting or differences between the
+groups. Close agreement on both sets supports count prediction for the
+kind of groups withheld. In the toy fit both rows were used for
+calibration. An illustrative holdout would fit the destination contrast
+from the boarding row with the production total still prescribed, then
+predict the withheld alighting count. Its error would answer a different
+question from the reported two-row calibration deviance.
+\paragraph{Weighting in the implementation.}
+The grouped holdout implementation uses
+negative-binomial weights for its weighted RMSE in both count families:
+for a scored row mean \(\mu_r^{\rm H}=\mu_r(\widehat\eta_{\mathcal C})\), the
+weight is \(1/(\mu_r^{\rm H}+(\mu_r^{\rm H})^2/r_{\rm H})\), where \(r_{\rm H}\) is the
+dispersion value read from the third physical parameter slot by that API.
+Its reported data log likelihood uses the selected count family.
+
+\subsection{What the counts can distinguish}
+Consider the toy example's boarding count by itself. Let \(j_1\) and
+\(j_2\) denote the free OD cells for \(D_1\) and \(D_2\), and allow
+their volumes to vary independently. Increasing the first by four
+journeys and decreasing the second by three preserves expected boardings:
+\(0.75(4)-3=0\). This is a \emph{null direction} of the boarding response.
+The perturbation raises total free production by one journey. The toy
+fit holds \(x_{j_1}+x_{j_2}=120\), so feasible changes transfer equal
+volumes between the two destinations. With the floor inactive, such a
+transfer changes the boarding mean because the two boarding
+coefficients differ. The alighting
+row provides a separate count of the first destination's contribution.
+The boarding count, the prescribed total, and the alighting count thus
+play different roles in constraining the split.
+
+Even when calibration and holdout predictions both agree closely with the
+counts, alternative OD patterns can produce nearly the same measured
+means. Reliability of an OD estimate depends on how strongly the evidence
+distinguishes that volume from plausible alternatives, given the
+assignment and demand model. In the toy example the prescribed production
+is an input, and the evidence for the destination split is conditional
+on that input. Where an assumption such as production or routing is
+uncertain, refit under plausible alternatives and compare the OD volumes
+of interest alongside their count scores. Similar scores with different
+OD estimates indicate sensitivity to those assumptions.
+
+The optional \emph{local identifiability} diagnostic examines small
+changes around the fitted point. Its Jacobian \(D\) records the
+derivative of each calibration mean with respect to each raw parameter.
+Let \(W\) be diagonal with entries \(1/\widehat\sigma_r^2\) in those
+same rows. The count contribution \(D^{\mathsf T} W D\) summarizes the
+strength of the local count response. The diagnostic combines it with
+separate curvature contributions from regularization and auxiliary
+channels, then relates changes in the fitted parameters to changes in
+the OD volumes.
+
+\paragraph{Numerical implementation.}
+The diagnostic separates parameter directions according to their
+curvature. The corresponding eigenvalues measure that curvature; a
+cutoff selects the directions with sufficiently large positive values.
+The number of retained directions is the \emph{effective rank}.
+The pseudoinverse takes reciprocals of their eigenvalues. Combined with
+the derivative of a cell's demand, it gives a local variance diagnostic
+and identifies the parameter direction used to assess that cell's
+information. The \emph{information shares} divide the curvature
+contribution of each source---counts, penalties, or auxiliary
+observations---along that direction by the local variance diagnostic.
+Use the shares to see which sources support a cell locally: for example,
+a direction with a large penalty share draws much of its local curvature
+from regularization. These quantities describe the neighborhood of the
+fitted model. Cells fixed by policy retain their prescribed values.
+
+\section{Outputs and how to read them}
+\label{sec:outputs}
+
+\subsection{Estimation and validation results}
+The fit supplies three principal outputs: the estimated model
+coefficients, journey volumes by OD-time cell, and the predicted
+mean for each measurement. In the toy example these are a single
+destination contrast, volumes for the three destinations, and
+predictions for one boarding and one alighting row.
+
+The package reports the raw coordinates alongside their values on
+the model's parameter scales. The toy destination contrast is reported
+on the utility scale. Let \(\widehat\eta\) be the iterate returned by the optimizer,
+\(T_{\mathcal S}\) the raw-to-physical parameter transform,
+\(\widehat\beta\) the physical parameter vector, and
+\(\widehat x=x(\widehat\eta)\). The result includes
+\begin{align}
+ \widehat\beta &= T_{\mathcal S}(\widehat\eta),&
+ \widehat\mu &= \mu(\widehat\eta),&
+ \widehat J &= J(\widehat\eta),&
+ \widehat g &= \nabla_\eta J(\widehat\eta),\\
+ \widehat f_j &=
+ \begin{cases}
+   \widehat x_j,     & j\in\U,\\
+   f_j^{\rm fix},    & j\in\F_+,\\
+   0,                & j\in\F_0 .
+ \end{cases}
+ \label{eq:fitted-demand}
+\end{align}
+The full demand vector uses the canonical OD-time order and includes
+the fixed-zero cells. The \emph{active} demand vector uses the compact
+layout: it retains free and fixed-positive cells in their prescribed
+order. For example, the eight prescribed journeys to \(D_3\) appear in
+the toy result alongside the fitted volumes for \(D_1\) and \(D_2\).
+The template saves the result in \path{fits/result.json} and includes it
+in \path{manifests/fit.json}.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Output & Interpretation \\
+\midrule
+\(\widehat\eta,\widehat\beta\) & Optimizer coordinates and physical
+parameters; use the named parameter blocks to interpret the latter. \\
+\(\widehat x,\widehat f\) & Estimated free journeys and all journeys in
+the modeled layout, including prescribed flows and zeros. \\
+\(y,\widehat\mu,\varepsilon\) & Recorded counts, modeled count means at the fit,
+and residuals, in measurement row order. \\
+\(\widehat J,\widehat g,G(\widehat\eta)\) & Objective and stationarity
+diagnostics. Read the scaled gradient with the fit status. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+The template records its validation checks in \path{manifests/validate.json},
+including the reevaluated \(\widehat\mu\),
+\(\widehat J\), and \(\|\widehat g\|_\infty\). It assigns \code{accepted}
+to a successful converged fit and \code{diagnostic_only} to other fit
+outcomes. The full-data adequacy API checks consistency of the fitted
+vectors and returns the diagnostics in Section~\ref{sec:assessment} for an
+all-row calibration problem.
+
+\subsection{Optional outputs and availability}
+\begin{description}
+\item[Detailed report.]
+An explicit reporting step writes labeled parameter and full OD tables
+(\path{parameters.csv} and \path{full_od.csv}), row-level observations and
+means (\path{predicted_measurements.csv}), residual and grouped tables, and
+JSON and Markdown summaries. It uses saved fit and prediction vectors.
+The OD table's \code{inference_score} is a cell-role indicator: one for a
+free estimated cell and zero for a fixed cell. Read the accompanying
+\code{cell_status} for the fixed-zero or fixed-positive distinction.
+When available, the residual analysis adds candidate patterns and advisory
+suggestions; these identify hypotheses to investigate. Its manifest records
+availability. Group and journey-sequence summaries depend on the
+corresponding measurement metadata.
+
+\item[Model-specific contributions.]
+Enabled auxiliary channels can supply per-channel log likelihoods and
+provenance. The optional measurement branch returns component arrays such
+as routed OD and additive measurement contributions and row scales.
+Where the fitted additive-flow result supports it, the detailed report
+writes \path{measurement_contributions.csv}. Interpret these as components
+of the modeled response, using Equation~\eqref{eq:mean} to distinguish
+raw event flows, their observation scales, and the final mean.
+
+\item[Grouped holdout and local OD diagnostics.]
+A separate grouped holdout run returns its refit, split provenance,
+predictions, and separate calibration and held-out scores. The local
+identifiability diagnostic can add per-cell information shares, local
+variance diagnostics, and classifications to the report. See
+Section~\ref{sec:assessment} for how to interpret these outputs; the
+accompanying cell diagnostic reasons explain blank numerical entries.
+
+\item[Viewer bundle.]
+An explicit export can package the fitted and validated results. The
+origin departure total is \(\widehat Q_{ot}^{\rm full}
+=\sum_{d:(o,d,t)\ \mathrm{in\ layout}}\widehat f_{odt}\).
+For a compatible mapping and scale contract, the service can query
+contributions to a selected measurement: \(A_{rj}\widehat x_j\) in
+event-flow units, with the applicable fitted scaling for the count-mean
+contribution. When the artifact stores the fixed response in aggregate,
+the fixed component is reported by row. A compatible prepared route-choice
+source enables conditional itinerary probabilities.
+\end{description}
+The outputs record fingerprints: identifiers computed from the fit,
+specification, and prepared artifacts. Use them to check that estimates,
+validation results, and derived products refer to compatible inputs. Interpret fit acceptance, agreement with observed counts,
+predictive performance, and OD identifiability as separate findings.
+
+\section{Worked example: evaluating and fitting a two-row response}
+\label{sec:worked-example}
+
+\subsection{Forward evaluation}
+Consider a toy timetable in one departure interval. From \(O\), two
+admissible routes serve \(D_1\); conditional routing chooses them with
+probabilities \(3/4\) and \(1/4\). The first route uses measured boarding
+event \(m_1\); the second starts with a boarding at a different event.
+Both lead to measured final alighting \(m_2\). The single
+route to \(D_2\) uses \(m_1\) and terminates at its own final alighting event.
+The fixed cell \(j_3=(O,D_3,t)\) contributes eight journeys through \(m_1\)
+and terminates at a third alighting event. The route probabilities are
+supplied for this example and the storage tolerance is \(\tau_A=0\).
+
+The free columns are \(j_1=(O,D_1,t)\) and \(j_2=(O,D_2,t)\) in
+that order; row \(r=1\) measures \(m_1\), and \(r=2\) measures \(m_2\).
+The boarding row receives \(3/4\) of a boarding per \(D_1\) journey
+and one boarding per \(D_2\) journey. The alighting row receives one
+event per \(D_1\) journey and zero per \(D_2\) journey. These are the
+two rows of \(A\). The eight \(D_3\) journeys each contribute one
+boarding to \(m_1\), so their separate offset is \(c=(8,0)^{\mathsf T}\).
+Let \(\eta^{\rm ex}\) be a supplied evaluation point. For \(g=(O,t)\),
+set \(Q_g(\eta^{\rm ex})=120\) and
+\((u_{j_1}(\eta^{\rm ex}),u_{j_2}(\eta^{\rm ex}))=(\log 2,0)\).
+Equation~\eqref{eq:gravity} gives shares \((2/3,1/3)\). Then
+\[
+ A=\begin{pmatrix}3/4&1\\ 1&0\end{pmatrix},\qquad
+ x(\eta^{\rm ex})=\begin{pmatrix}80\\40\end{pmatrix},\qquad
+ c=\begin{pmatrix}8\\0\end{pmatrix},\qquad
+ z(\eta^{\rm ex})=A x(\eta^{\rm ex})+c=\begin{pmatrix}108\\80\end{pmatrix}.
+\]
+Assume for illustration that the counting system captures 90 percent of
+the eligible events on both rows. With the supplied scale \(\rho=0.9\)
+and \(\mu_{\min}<72\),
+\(\mu(\eta^{\rm ex})=(97.2,72)^{\mathsf T}\), where
+\(\mu_1(\eta^{\rm ex})=54+36+7.2\). For recorded counts
+\(y=(100,70)^{\mathsf T}\), the difference at this evaluation point is
+\(y-\mu(\eta^{\rm ex})=(2.8,-2)^{\mathsf T}\).
+Section~\ref{sec:assessment} explains how the prescribed production
+and the second measurement constrain the OD split.
+
+\subsection{Fit with the public gravity estimator}
+\label{sec:worked-fit}
+Use the same supplied \(A\), \(c\), \(y\), and \(\rho\). Set both free
+cells' journey-time and transfer features equal and fix their corresponding
+coefficients. Set both baseline attractiveness values to one. The single
+free parameter \(\eta_1=u_{j_1}-u_{j_2}\) is the additive destination
+contrast for \(D_1\), with \(D_2\) as the zero reference. The free
+production is \(Q_g=120\) and \(f_{j_3}^{\rm fix}=8\), so
+\[
+ x_{j_1}(\eta)=120\,\frac{\exp(\eta_1)}{1+\exp(\eta_1)},\qquad
+ x_{j_2}(\eta)=120-x_{j_1}(\eta).
+\]
+
+The companion script \path{fit_worked_example.py} supplies the response
+through the package's dense fixed-routing operator. It calls
+\code{estimate_gravity_model} with a Poisson likelihood, both rows in
+calibration, and \(\mathcal R_{\mathcal S}=0\). The fit uses SciPy
+L--BFGS--B, the adjoint gradient, 64-bit precision, and
+\(\eta_1^{(0)}=\log 2\). It starts at the forward evaluation above.
+The public full-data adequacy API then checks the fit's predicted counts
+and computes the residuals.
+
+The estimator returned \code{converged} with
+\(\widehat\eta_1=0.5950373\) and a scaled gradient of
+\(1.80\times10^{-8}\), within the configured tolerance of \(10^{-7}\).
+The fitted demand and mean counts are:
+
+\begin{center}
+\begin{tabular}{@{}llr@{}}
+\toprule
+OD-time cell & Role & Journeys \\
+\midrule
+\(j_1=(O,D_1,t)\) & Fitted & 77.3424 \\
+\(j_2=(O,D_2,t)\) & Fitted & 42.6576 \\
+\(j_3=(O,D_3,t)\) & Fixed positive & 8.0000 \\
+\bottomrule
+\end{tabular}
+\qquad
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Channel & Observed & Modeled & Residual \\
+\midrule
+\(m_1\) & 100 & 97.7980 & 2.2020 \\
+\(m_2\) & 70 & 69.6082 & 0.3918 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Poisson deviance is \(0.05142\) on these two calibration rows.
+The single contrast adjusts the split of the prescribed 120 free
+journeys, so both modeled counts move along the same
+one-dimensional response. In this example, shifting demand from
+\(D_2\) to \(D_1\) lowers \(\mu_1\) and raises \(\mu_2\); the fitted
+split balances the two rows under the Poisson objective.
+
+To reproduce the fit from the repository root in an environment with
+the package installed:
+\begin{verbatim}
+python docs/reports/passenger_demand_methodology/fit_worked_example.py
+\end{verbatim}
+
+\appendix
+\input{implementation_reference}
+\end{document}

@@ -39,6 +39,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from public_transportation._memory import optional_peak_rss_bytes as _peak_rss_bytes
 from public_transportation.assignment.assign import (
     _assign_core,
     _assign_fixed_routing_core,
@@ -89,20 +90,6 @@ class FixedRoutingPreparationDiagnostics:
 
 
 FixedRoutingDiagnosticsCallback = Callable[[FixedRoutingPreparationDiagnostics], None]
-
-
-def _peak_rss_bytes() -> int | None:
-    """Return process peak RSS where the standard library exposes it."""
-    try:
-        import resource
-
-        value = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-    except (ImportError, OSError, ValueError):
-        return None
-    # macOS reports bytes; Linux and other common Unix systems report KiB.
-    import sys
-
-    return value if sys.platform == "darwin" else value * 1024
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -284,6 +271,9 @@ def build_assignment_inputs(
     ----------
     artifacts:
         Result of `prepare_assignment(...)` (opaque bundle).
+    compact_layout:
+        Optional OD layout used to restrict injection to the active demand
+        cells. With no layout, the prepared scenario OD order is retained.
 
     Returns
     -------
@@ -356,6 +346,16 @@ def prepare_fixed_routing(
     Probabilities depend on the graph, timetable-derived links, generalized
     costs, destination masks, and ``theta``. They do not depend on demand or
     nominal vehicle capacities in the current assignment model.
+
+    :param inputs: JAX assignment inputs containing the aligned graph,
+        costs, OD groups, and enabled-link masks.
+    :param theta: Positive finite route-choice dispersion in generalized minutes.
+    :param diagnostics_callback: Optional callback for preparation timings.
+    :param absolute_deadline: Optional deadline in the coordinate system of
+        ``clock``; the default clock reports monotonic seconds.
+    :param clock: Time source used for diagnostics and deadline checks.
+    :return: Route-choice state indexed by prepared destination group and
+        graph link, reusable with different demand under the same routing inputs.
     """
     total_started = clock()
     theta_value = float(theta)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -11,6 +10,10 @@ from typing import Callable, Literal
 
 import numpy as np
 from scipy import sparse
+
+from public_transportation._memory import (
+    available_physical_memory_bytes as _available_memory_bytes,
+)
 
 from .fixed_routing_matrix_free_operator import (
     MatrixFreeFixedRoutingMeasurementOperator,
@@ -25,17 +28,6 @@ from .fixed_routing_measurement_operator import (
 from .linear_operator import LinearOperatorProtocol, SparseLinearOperator
 
 LinearOperatorMode = Literal["matrix_free", "sparse", "auto"]
-
-
-def _available_memory_bytes() -> int | None:
-    """Return an OS estimate without adding an optional runtime dependency."""
-    try:
-        pages = int(os.sysconf("SC_AVPHYS_PAGES"))
-        page_size = int(os.sysconf("SC_PAGE_SIZE"))
-    except (AttributeError, OSError, TypeError, ValueError):
-        return None
-    value = pages * page_size
-    return value if value > 0 else None
 
 
 @dataclass(frozen=True, slots=True)

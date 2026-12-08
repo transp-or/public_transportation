@@ -6,7 +6,6 @@ import hashlib
 import json
 import math
 import os
-import resource
 import tempfile
 import threading
 from collections import OrderedDict, deque
@@ -22,6 +21,7 @@ import numpy as np
 from scipy import sparse  # type: ignore[import-untyped]
 
 from public_transportation import __version__
+from public_transportation._memory import peak_rss_bytes as _peak_rss_bytes
 from public_transportation.assignment.dial_dp import prepare_destination_routing
 from public_transportation.inference.assignment_adapter import (
     AssignmentInputs,
@@ -108,12 +108,6 @@ def _make_edge_gather_kernel(*, edge_block_size: int):
         )
 
     return kernel
-
-
-def _peak_rss_bytes() -> int:
-    """Return process peak RSS in bytes on macOS and Linux."""
-    value = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-    return value if os.uname().sysname == "Darwin" else value * 1024
 
 
 @dataclass(frozen=True, slots=True)

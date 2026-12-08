@@ -6,8 +6,6 @@ import gc
 import json
 import math
 import os
-import platform
-import resource
 import uuid
 from collections import deque
 from collections.abc import Callable
@@ -18,6 +16,7 @@ from time import perf_counter
 
 import numpy as np
 
+from public_transportation._memory import peak_rss_bytes as _rss_bytes
 from public_transportation.assignment.dial_dp import prepare_destination_routing
 from public_transportation.inference.assignment_adapter import (
     AssignmentInputs,
@@ -321,11 +320,6 @@ class SupportPreflightResult:
 ProgressCallback = Callable[[SupportPreflightProgress], None]
 ResourceObserver = Callable[[], int]
 Clock = Callable[[], float]
-
-
-def _rss_bytes() -> int:
-    value = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-    return value if platform.system() == "Darwin" else value * 1024
 
 
 def _atomic_json(path: Path, payload: object) -> None:

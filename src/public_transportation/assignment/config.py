@@ -5,6 +5,7 @@ This module contains ONLY user-defined, fixed coefficients that shape the
 generalized cost of links and the behavior of the loading algorithm.
 
 This configuration includes:
+
 - generalized-cost coefficients,
 - graph construction windows (access and transfer thresholds), and
 - dwell-time policy parameters (minimum dwell time).
@@ -19,6 +20,7 @@ event nodes are connected by access links and for schedule-deviation costs.
 Destination-gated egress
 ------------------------
 The assignment may use destination-gated egress links. This can be implemented either by:
+
 - building one global graph with egress links for all stops and masking out egress links that do not
   lead to the destination of the current OD group, or
 - building OD-specific graphs.

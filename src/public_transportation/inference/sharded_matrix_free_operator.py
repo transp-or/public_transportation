@@ -14,6 +14,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from public_transportation._memory import optional_peak_rss_bytes as _peak_rss
 from public_transportation.measurement.mapping import AggregationSpec
 from public_transportation.assignment.assign import (
     _assign_fixed_routing_core,
@@ -35,17 +36,6 @@ from .sharded_fixed_routing import (
 Operation = Literal["matvec", "matmat", "rmatvec"]
 GroupExecutionStrategy = Literal["scan", "vectorized"]
 ShardExecutionStrategy = Literal["aggregate", "concurrent"]
-
-
-def _peak_rss() -> int | None:
-    try:
-        import resource
-        import sys
-
-        value = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-        return value if sys.platform == "darwin" else value * 1024
-    except (ImportError, OSError, ValueError):
-        return None
 
 
 class ShardedOperatorProductInterrupted(RuntimeError):
