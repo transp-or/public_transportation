@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import os
-
 import numpy as np
 import pytest
 from scipy import sparse
 
+from public_transportation.inference.block_coordinate import operator_cache
 from public_transportation.inference.block_coordinate import (
     BlockCoordinateFingerprints,
     BlockCoordinateMAPConfig,
@@ -188,7 +187,7 @@ def test_incomplete_publication_is_not_treated_as_cache_hit(tmp_path, monkeypatc
     def fail_replace(_source, _target):
         raise OSError("synthetic publication failure")
 
-    monkeypatch.setattr(os, "replace", fail_replace)
+    monkeypatch.setattr(operator_cache, "durable_replace", fail_replace)
     with pytest.raises(OSError, match="publication failure"):
         factory.get(block)
     assert not factory.cache_path(block).exists()

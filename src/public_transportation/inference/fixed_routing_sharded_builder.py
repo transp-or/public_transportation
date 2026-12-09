@@ -23,6 +23,8 @@ import jax.numpy as jnp
 import numpy as np
 from scipy import sparse  # type: ignore[import-untyped]
 
+from public_transportation._durable_io import durable_replace
+
 from .assignment_adapter import (
     AssignmentInputs,
     FixedRoutingInputs,
@@ -1001,12 +1003,7 @@ def _save_compact_support_group(
             raise OSError(
                 f"temporary compact support payload has a corrupt member: {corrupt_member}"
             )
-        os.replace(temporary, destination)
-        directory_fd = os.open(destination.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        durable_replace(temporary, destination)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -1036,12 +1033,7 @@ def _atomic_write_json(path: Path, payload: dict[str, object]) -> None:
             json.dump(payload, stream, sort_keys=True, separators=(",", ":"))
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        directory_fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        durable_replace(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

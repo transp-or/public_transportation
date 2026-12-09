@@ -3,8 +3,10 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -27,6 +29,21 @@ from public_transportation.preprocessing.structural_zeros.config import (
     StructuralZeroAssignmentConfig,
     StructuralZeroConfig,
 )
+from public_transportation.preprocessing.structural_zeros import persistence
+
+
+def test_structural_zero_write_works_without_posix_permissions(tmp_path, monkeypatch):
+    target = tmp_path / "fixed_demand.csv"
+    monkeypatch.setattr(
+        persistence,
+        "os",
+        SimpleNamespace(name="nt", fdopen=os.fdopen, fsync=os.fsync),
+    )
+
+    persistence._atomic_write_bytes(target, b"synthetic data\n")
+
+    assert target.read_bytes() == b"synthetic data\n"
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 def _config(tmp_path: Path, *, include_retained: bool = True) -> StructuralZeroConfig:

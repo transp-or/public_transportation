@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from public_transportation._durable_io import durable_replace
+
 from .config import StructuralZeroConfig
 from .progress import ProgressEmitter, StructuralZeroProgress, emit_phase
 from .reconciliation import FixedDemandReconciliationResult
@@ -268,12 +270,13 @@ def _atomic_write_bytes(path: Path, payload: bytes) -> None:
     )
     temporary_path = Path(temporary_name)
     try:
-        os.fchmod(descriptor, 0o644)
         with os.fdopen(descriptor, "wb") as stream:
+            if os.name == "posix":
+                os.fchmod(stream.fileno(), 0o644)
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary_path, path)
+        durable_replace(temporary_path, path)
     except BaseException:
         temporary_path.unlink(missing_ok=True)
         raise

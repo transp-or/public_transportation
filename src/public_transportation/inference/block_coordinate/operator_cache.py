@@ -16,6 +16,7 @@ import numpy as np
 from scipy import sparse
 
 from public_transportation import __version__
+from public_transportation._durable_io import durable_replace
 from public_transportation.inference.linear_operator import (
     DenseLinearOperator,
     LinearOperatorProtocol,
@@ -226,12 +227,7 @@ def _atomic_save(path: Path, metadata: dict, matrix: sparse.csr_array) -> int:
             )
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary_name, path)
-        directory_fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        durable_replace(temporary_name, path)
     finally:
         if os.path.exists(temporary_name):
             os.unlink(temporary_name)

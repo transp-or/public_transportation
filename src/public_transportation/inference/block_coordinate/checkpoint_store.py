@@ -11,6 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from public_transportation._durable_io import durable_replace
+
 from ._canonical import canonical_json
 from .checkpoint import (
     BLOCK_COORDINATE_CHECKPOINT_SCHEMA_VERSION,
@@ -110,12 +112,7 @@ def _atomic_write(path: Path, payload: object) -> None:
             stream.write(encoded)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        directory_fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        durable_replace(temporary, path)
     finally:
         if temporary.exists():
             temporary.unlink()
