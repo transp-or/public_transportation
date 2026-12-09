@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -286,8 +287,14 @@ def test_sharded_preparation_rejects_incompatible_manifest(
     assert refreshed.status == "completed"
 
 
+@pytest.fixture
+def parallel_worker_capacity(monkeypatch):
+    """Allow up to four workers under the half-CPU admission cap."""
+    monkeypatch.setattr(sharded_module.os, "cpu_count", lambda: 8)
+
+
 def test_sharded_preparation_two_workers_matches_serial_and_reuses_cache(
-    assignment_inputs, tmp_path
+    assignment_inputs, tmp_path, parallel_worker_capacity
 ):
     serial_config = FixedRoutingPreparationConfig(
         maximum_groups_per_shard=2,
@@ -348,21 +355,26 @@ def test_sharded_preparation_two_workers_matches_serial_and_reuses_cache(
 
 
 def test_parallel_detailed_profile_is_complete_ordered_and_cache_safe(
-    assignment_inputs, tmp_path, monkeypatch
+    assignment_inputs, tmp_path, monkeypatch, parallel_worker_capacity
 ):
     original = sharded_module.save_fixed_routing_shard
 
-    def delay_first(*, routing, shard, durable=True):
-        # Force completion order away from canonical order without a polling
-        # loop. The coordinator must still publish diagnostics canonically.
-        if shard.descriptor.shard_index == 0:
-            import time
+    later_shard_dispatched = threading.Event()
+    events = []
 
-            time.sleep(0.02)
+    def delay_first(*, routing, shard, durable=True):
+        # Keep shard 0 active until the coordinator has processed shard 1
+        # and dispatched shard 2.
+        if shard.descriptor.shard_index == 0:
+            assert later_shard_dispatched.wait(timeout=10.0)
         return original(routing=routing, shard=shard, durable=durable)
 
+    def record_progress(event):
+        events.append(event)
+        if event.phase == "dispatch" and 2 in event.current_shard_indices:
+            later_shard_dispatched.set()
+
     monkeypatch.setattr(sharded_module, "save_fixed_routing_shard", delay_first)
-    events = []
     config = FixedRoutingPreparationConfig(
         maximum_groups_per_shard=2,
         construction_workers=2,
@@ -375,7 +387,7 @@ def test_parallel_detailed_profile_is_complete_ordered_and_cache_safe(
         inputs=assignment_inputs,
         theta=1.0,
         config=config,
-        progress=events.append,
+        progress=record_progress,
     )
 
     diagnostics = result.shard_diagnostics
@@ -843,7 +855,7 @@ def test_worker_recommendation_requires_throughput_evidence(
 
 @pytest.mark.parametrize("workers", [2, 4])
 def test_parallel_detailed_profile_supports_requested_worker_counts(
-    assignment_inputs, tmp_path, workers
+    assignment_inputs, tmp_path, workers, parallel_worker_capacity
 ):
     result = prepare_fixed_routing_sharded(
         inputs=assignment_inputs,

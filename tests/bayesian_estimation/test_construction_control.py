@@ -255,17 +255,21 @@ def test_normalize_progress_event_preserves_legacy_fields_and_adds_hierarchy():
 def test_opaque_heartbeat_reports_subphase_without_inventing_eta():
     deadline = ConstructionDeadline.unlimited()
     events: list[dict[str, object]] = []
+    heartbeat_received = threading.Event()
+
+    def record_heartbeat(event: dict[str, object]) -> None:
+        events.append(event)
+        heartbeat_received.set()
+
     reporter = ConstructionProgressReporter(
-        deadline, events.append, minimum_interval_seconds=0.01
+        deadline, record_heartbeat, minimum_interval_seconds=0.01
     )
     with reporter.heartbeat_scope(
         current_unit="routing_factory",
         details={"routing_phase": "routing_factory"},
         interval_seconds=0.01,
     ):
-        import time
-
-        time.sleep(0.03)
+        assert heartbeat_received.wait(timeout=5.0)
     assert events
     assert all(event["phase"] == "routing_preparation" for event in events)
     assert any(event["routing_phase"] == "routing_factory" for event in events)
