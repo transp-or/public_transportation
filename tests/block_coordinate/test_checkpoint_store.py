@@ -192,7 +192,8 @@ def test_failed_compact_publication_preserves_previous_checkpoint(tmp_path, monk
         raise OSError("synthetic publication failure")
 
     monkeypatch.setattr(
-        "public_transportation.inference.block_coordinate.checkpoint_store.os.replace",
+        checkpoint_store,
+        "durable_replace",
         fail_replace,
     )
     with pytest.raises(OSError, match="publication failure"):
@@ -215,7 +216,8 @@ def test_failure_before_journal_publication_preserves_previous_state(
         raise OSError("synthetic journal publication failure")
 
     monkeypatch.setattr(
-        "public_transportation.inference.block_coordinate.checkpoint_store.os.replace",
+        checkpoint_store,
+        "durable_replace",
         fail_replace,
     )
     with pytest.raises(OSError, match="journal publication failure"):

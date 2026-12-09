@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+from itertools import count
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from public_transportation.domain import Metadata, ODDemand, Scenario, Stop, StopTime, TimeBin, TimeOfDay, Timetable, Trip
 from public_transportation.domain.line import Line
+from public_transportation.preprocessing import od_universe
 from public_transportation.preprocessing.od_universe import (
     ODTimeExpansionInterrupted,
     generate_candidate_od_pairs,
@@ -202,7 +205,9 @@ def test_changed_contract_rejects_resume(tmp_path: Path) -> None:
         )
 
 
-def test_completed_checkpoint_materializes_exact_prior_schema(tmp_path: Path) -> None:
+def test_completed_checkpoint_materializes_exact_prior_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scenario, universe, bins, configuration = _inputs()
     checkpoint = tmp_path / "checkpoint"
     result = run_candidate_od_time_expansion(
@@ -214,6 +219,9 @@ def test_completed_checkpoint_materializes_exact_prior_schema(tmp_path: Path) ->
     )
     output = tmp_path / "scenario" / "prior_demand.csv"
     events: list[dict[str, object]] = []
+    # A short chunk can complete within one clock tick on Windows.
+    ticks = count()
+    monkeypatch.setattr(od_universe, "time", SimpleNamespace(monotonic=ticks.__next__))
     materialized = materialize_prior_demand_from_checkpoint(
         checkpoint,
         output,

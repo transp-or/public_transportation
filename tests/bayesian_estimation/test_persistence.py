@@ -73,7 +73,7 @@ def test_to_jsonable_converts_common_objects():
 
     assert converted == {
         "abc": {
-            "path": "some/file.txt",
+            "path": str(Path("some/file.txt")),
             "array": [1, 2, 3],
             "scalar": 1.25,
             "nested": [4, "x"],
@@ -93,7 +93,7 @@ def test_save_and_load_json_round_trip(tmp_path: Path):
     loaded = _load_json(filename)
 
     assert loaded == {
-        "a": "folder/file.txt",
+        "a": str(Path("folder/file.txt")),
         "b": [1, 2],
         "c": {"x": 7},
     }

@@ -269,7 +269,11 @@ def test_adaptive_split_solution_matches_unsplit_and_dense_reference(tmp_path) -
     )
     reference = solve_dense_reference(problem, tolerance=1.0e-12)
 
-    assert original_result.status == split_result.status == "converged"
+    for result in (original_result, split_result):
+        assert result.status == "converged", (
+            f"{result.checkpoint_directory.name}: {result.message} "
+            f"(sweep={result.state.sweep}, diagnostics={result.state.diagnostics})"
+        )
     np.testing.assert_allclose(split_result.latest_free_flow, reference.demand, atol=1.0e-7)
     np.testing.assert_allclose(
         split_result.latest_free_flow, original_result.latest_free_flow, atol=1.0e-7

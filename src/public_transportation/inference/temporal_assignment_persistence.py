@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from collections import deque
 from dataclasses import asdict, dataclass
 from collections.abc import Iterator, Mapping
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from time import perf_counter
 from typing import Callable, Literal, TypeVar
@@ -839,6 +839,15 @@ def _certificate_is_compatible(
     )
 
 
+def _open_packed_array(
+    mappings: ExitStack, path: Path, *, dtype: np.dtype, shape: tuple[int, ...]
+) -> np.memmap:
+    array = np.lib.format.open_memmap(path, mode="w+", dtype=dtype, shape=shape)
+    # Windows requires the underlying mapping to be closed before publication.
+    mappings.callback(array._mmap.close)
+    return array
+
+
 def materialize_operator_cache_from_adopted_preflight(
     *,
     artifact_directory: str | Path,
@@ -884,6 +893,7 @@ def materialize_operator_cache_from_adopted_preflight(
     recent_durations: deque[float] = deque(maxlen=16)
     started = perf_counter()
     reporting_enabled = reporter is not None and reporter.sink is not None
+    mappings = ExitStack()
     try:
         if reporting_enabled:
             reporter.emit(
@@ -905,10 +915,18 @@ def materialize_operator_cache_from_adopted_preflight(
         value_path = staging / "values.npy"
         offset_path = staging / "offsets.npy"
         fixed_offset_path = staging / "fixed_measurement_offset.npy"
-        rows = np.lib.format.open_memmap(row_path, mode="w+", dtype=np.int32, shape=(total_nonzeros,))
-        columns = np.lib.format.open_memmap(column_path, mode="w+", dtype=np.int32, shape=(total_nonzeros,))
-        values = np.lib.format.open_memmap(value_path, mode="w+", dtype=dtype, shape=(total_nonzeros,))
-        offsets = np.lib.format.open_memmap(offset_path, mode="w+", dtype=np.int64, shape=(total_blocks + 1,))
+        rows = _open_packed_array(
+            mappings, row_path, dtype=np.int32, shape=(total_nonzeros,)
+        )
+        columns = _open_packed_array(
+            mappings, column_path, dtype=np.int32, shape=(total_nonzeros,)
+        )
+        values = _open_packed_array(
+            mappings, value_path, dtype=dtype, shape=(total_nonzeros,)
+        )
+        offsets = _open_packed_array(
+            mappings, offset_path, dtype=np.int64, shape=(total_blocks + 1,)
+        )
         offsets[0] = 0
         keys: list[dict[str, object]] = []
         cursor = 0
@@ -966,7 +984,7 @@ def materialize_operator_cache_from_adopted_preflight(
         np.save(fixed_offset_path, np.asarray(fixed_offset))
         for array in (rows, columns, values, offsets):
             array.flush()
-        del rows, columns, values, offsets
+        mappings.close()
         keys_path = staging / "keys.json"
         keys_path.write_text(json.dumps(keys, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         packed_names = (
@@ -1047,10 +1065,8 @@ def materialize_operator_cache_from_adopted_preflight(
                 details={"cache_validation_stage": "validated_operator_cache_persistence"},
             )
         return cache
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
     finally:
+        mappings.close()
         shutil.rmtree(staging, ignore_errors=True)
 
 
@@ -1085,18 +1101,19 @@ def _materialize_operator_cache_from_operator(
             checkpoint_location=str(cache),
             details={"cache_validation_stage": "validated_operator_cache_persistence"},
         )
+    mappings = ExitStack()
     try:
-        rows = np.lib.format.open_memmap(
-            staging / "row_indices.npy", mode="w+", dtype=np.int32, shape=(total_nonzeros,)
+        rows = _open_packed_array(
+            mappings, staging / "row_indices.npy", dtype=np.int32, shape=(total_nonzeros,)
         )
-        columns = np.lib.format.open_memmap(
-            staging / "column_indices.npy", mode="w+", dtype=np.int32, shape=(total_nonzeros,)
+        columns = _open_packed_array(
+            mappings, staging / "column_indices.npy", dtype=np.int32, shape=(total_nonzeros,)
         )
-        values = np.lib.format.open_memmap(
-            staging / "values.npy", mode="w+", dtype=operator.dtype, shape=(total_nonzeros,)
+        values = _open_packed_array(
+            mappings, staging / "values.npy", dtype=operator.dtype, shape=(total_nonzeros,)
         )
-        offsets = np.lib.format.open_memmap(
-            staging / "offsets.npy", mode="w+", dtype=np.int64, shape=(len(blocks) + 1,)
+        offsets = _open_packed_array(
+            mappings, staging / "offsets.npy", dtype=np.int64, shape=(len(blocks) + 1,)
         )
         offsets[0] = 0
         keys = []
@@ -1139,7 +1156,7 @@ def _materialize_operator_cache_from_operator(
                 )
         for array in (rows, columns, values, offsets):
             array.flush()
-        del rows, columns, values, offsets
+        mappings.close()
         np.save(staging / "fixed_measurement_offset.npy", operator.fixed_measurement_offset)
         (staging / "keys.json").write_text(
             json.dumps(keys, sort_keys=True, indent=2) + "\n", encoding="utf-8"
@@ -1212,6 +1229,7 @@ def _materialize_operator_cache_from_operator(
             )
         return cache
     finally:
+        mappings.close()
         shutil.rmtree(staging, ignore_errors=True)
 
 

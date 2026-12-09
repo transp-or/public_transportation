@@ -242,9 +242,8 @@ def test_nested_run_directory_and_poisson_family_verification(tmp_path: Path) ->
     manifest = json.loads((output / "audit_manifest.json").read_text(encoding="utf-8"))
     assert manifest["likelihood_family"] == "poisson"
     assert manifest["expected_likelihood_family"] == "poisson"
-    assert manifest["resolved_artifact_paths"]["predicted_measurements"].endswith(
-        "run/report/predicted_measurements.csv"
-    )
+    predicted = Path(manifest["resolved_artifact_paths"]["predicted_measurements"])
+    assert predicted.parts[-3:] == ("run", "report", "predicted_measurements.csv")
 
 
 def test_expected_poisson_rejects_other_or_missing_family(tmp_path: Path) -> None:

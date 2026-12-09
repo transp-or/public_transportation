@@ -182,8 +182,19 @@ def solve_conditional_block(
         iterations = function_evaluations = gradient_evaluations = 0
     else:
         def value_and_gradient(value: Array) -> tuple[float, Array]:
-            evaluation = objective.evaluate(value)
-            return evaluation.objective, np.asarray(evaluation.gradient)
+            # Evaluate the change from the initial flow directly. Subtracting
+            # full objectives can lose the decrease that the line search needs
+            # to resolve when the block is already close to its optimum.
+            step = value - initial
+            prediction_step = objective.block_operator.matvec(step)
+            hessian_step = objective.block_operator.rmatvec(
+                objective.observation_weights * prediction_step
+            ) + objective.prior_quadratic * step
+            gradient = initial_evaluation.gradient + hessian_step
+            objective_change = np.dot(
+                step, initial_evaluation.gradient + 0.5 * hessian_step
+            )
+            return float(objective_change), gradient
 
         optimized = minimize(
             value_and_gradient,

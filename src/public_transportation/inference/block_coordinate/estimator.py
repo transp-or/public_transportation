@@ -645,12 +645,7 @@ class BlockCoordinateMAPEstimator:
                     latest_flow_change = decision.maximum_flow_change
                     latest_norm = decision.accepted_evaluation.projected_gradient_norm
                     batch_label = block.block_id
-                    fatal_reasons: tuple[str, ...] = (
-                        (decision.reason,)
-                        if decision.reason
-                        in {"solver_failure", "nonfinite_candidate", "bound_violation"}
-                        else ()
-                    )
+                    block_decisions = (decision,)
                 else:
                     batch_decision = solve_conflict_free_batch(
                         problem=self.problem,
@@ -675,12 +670,16 @@ class BlockCoordinateMAPEstimator:
                     latest_flow_change = batch_decision.maximum_flow_change
                     latest_norm = batch_decision.maximum_projected_gradient
                     batch_label = conflict_free_batch_id(batch)
-                    fatal_reasons = tuple(
-                        item.reason
-                        for item in batch_decision.block_decisions
-                        if item.reason
-                        in {"solver_failure", "nonfinite_candidate", "bound_violation"}
-                    )
+                    block_decisions = batch_decision.block_decisions
+                fatal_reasons = tuple(
+                    f"{item.reason} ({item.solver_result.message}, "
+                    f"iterations={item.solver_result.iterations}, "
+                    f"projected gradient="
+                    f"{item.solver_result.candidate_evaluation.projected_gradient_norm:.6g})"
+                    for item in block_decisions
+                    if item.reason
+                    in {"solver_failure", "nonfinite_candidate", "bound_violation"}
+                )
                 accepted_updates += accepted_in_batch
                 rejected_updates += rejected_in_batch
                 if accepted_in_batch:

@@ -129,7 +129,8 @@ def test_complete_artifact_set_is_written_deterministically(tmp_path: Path) -> N
         result.resolved_config,
     )
     assert all(path.is_file() for path in paths)
-    assert all(path.stat().st_mode & 0o777 == 0o644 for path in paths)
+    if os.name == "posix":
+        assert all(path.stat().st_mode & 0o777 == 0o644 for path in paths)
 
     with result.fixed_demand.open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
