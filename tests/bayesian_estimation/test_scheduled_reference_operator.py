@@ -468,7 +468,7 @@ def test_completed_preflight_adoption_materializes_and_reuses_packed_cache(
         validated_cache_directory=cache_directory,
         reporter=reporter,
     )
-    assert not any("/blocks/" in path for path in opened)
+    assert not any("blocks" in Path(path).parts for path in opened)
     assert isinstance(loaded, PackedTemporalBlockAssignmentOperator)
     # Loading and sparse execution must not materialize the legacy block view.
     assert loaded._blocks is None
@@ -509,9 +509,10 @@ def test_completed_preflight_adoption_materializes_and_reuses_packed_cache(
         atol=1e-6,
     )
 
-    # Packed-array content hashes remain fail-closed.  A modified optional
-    # cache is rejected rather than being trusted by a later fit.
-    packed_values_path = cache_directory / "values.npy"
+    # Corrupt a copy because the original cache is still memory-mapped.
+    corrupt_cache = tmp_path / "corrupt_packed_cache"
+    shutil.copytree(cache_directory, corrupt_cache)
+    packed_values_path = corrupt_cache / "values.npy"
     packed_values = np.load(packed_values_path, allow_pickle=False)
     assert packed_values.size
     packed_values = np.array(packed_values, copy=True)
@@ -519,7 +520,7 @@ def test_completed_preflight_adoption_materializes_and_reuses_packed_cache(
     np.save(packed_values_path, packed_values)
     assert (
         _load_validated_operator_cache(
-            cache_directory=cache_directory,
+            cache_directory=corrupt_cache,
             expected_identity=reference.identity,
             expected_canonical_index=reference.canonical_index,
             artifact_manifest_sha256=_file_sha256(artifact_directory / "manifest.json"),
