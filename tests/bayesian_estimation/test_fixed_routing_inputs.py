@@ -675,8 +675,9 @@ def test_batched_shards_match_serial_with_partial_final_batch(
     serial_mask, serial_probability = _load_all_sharded_arrays(serial)
     batch_mask, batch_probability = _load_all_sharded_arrays(batched)
     np.testing.assert_array_equal(batch_mask, serial_mask)
+    # Different batch shapes can change float32 rounding in the routing kernel.
     np.testing.assert_allclose(
-        batch_probability, serial_probability, rtol=1.0e-6, atol=1.0e-7
+        batch_probability, serial_probability, rtol=2.0e-6, atol=1.0e-7
     )
     assert batched.execution_strategy == "batched"
     assert batched.compilation_count == 1

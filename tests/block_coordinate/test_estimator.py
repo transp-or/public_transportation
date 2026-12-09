@@ -547,6 +547,8 @@ def test_interrupted_shuffled_run_resumes_identically_to_uninterrupted(
     common = {
         "maximum_sweeps": 3,
         "maximum_block_updates": 5,
+        # Use the standard solver tolerance for the checkpoint comparison.
+        "block_solver_tolerance": 1.0e-8,
         "block_order": "shuffled",
         "random_seed": 19,
         "global_projected_gradient_tolerance": None,
@@ -584,7 +586,8 @@ def test_interrupted_shuffled_run_resumes_identically_to_uninterrupted(
         fingerprints=identity,
     )
 
-    assert resumed.status == uninterrupted.status == "stopped_by_update_budget"
+    assert uninterrupted.status == "stopped_by_update_budget", uninterrupted.message
+    assert resumed.status == "stopped_by_update_budget", resumed.message
     np.testing.assert_array_equal(resumed.latest_free_flow, uninterrupted.latest_free_flow)
     np.testing.assert_array_equal(
         resumed.state.current_prediction, uninterrupted.state.current_prediction
