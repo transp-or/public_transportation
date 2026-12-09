@@ -1148,13 +1148,15 @@ class _RoutingProgressHeartbeat:
         self._thread: threading.Thread | None = None
 
     def emit(self, event: FixedRoutingShardProgress) -> None:
-        should_emit = False
-        now = self._clock()
         event = self._with_hierarchy(event)
         with self._lock:
+            now = self._clock()
             self._latest = event
             phase_changed = event.phase != self._last_emitted_phase
-            terminal = event.phase in {"terminal", "preparation"} or event.status in {
+            finished = event.phase in {"terminal", "preparation"}
+            if finished:
+                self._stop.set()
+            terminal = finished or event.status in {
                 "interrupted",
                 "failed",
                 "deadline_reached",
@@ -1166,8 +1168,7 @@ class _RoutingProgressHeartbeat:
             should_emit = phase_changed or terminal or (time_ready and group_ready)
             if should_emit:
                 self._mark_emitted(event, now)
-        if should_emit:
-            self._callback(event)
+                _safe_progress(self._callback, event)
 
     @staticmethod
     def _with_hierarchy(event: FixedRoutingShardProgress) -> FixedRoutingShardProgress:
@@ -1228,6 +1229,8 @@ class _RoutingProgressHeartbeat:
         def run() -> None:
             while not self._stop.wait(self._interval):
                 with self._lock:
+                    if self._stop.is_set():
+                        return
                     event = self._with_hierarchy(self._latest)
                     heartbeat = replace(
                         event,
@@ -1243,7 +1246,7 @@ class _RoutingProgressHeartbeat:
                         ),
                     )
                     self._mark_emitted(heartbeat, self._clock())
-                self._callback(heartbeat)
+                    _safe_progress(self._callback, heartbeat)
 
         self._thread = threading.Thread(
             target=run, name="fixed-routing-progress-heartbeat", daemon=True
@@ -2758,7 +2761,7 @@ def prepare_fixed_routing_sharded(
     dispatch_prevented_by_deadline = False
 
     def emit(phase: str, state: str, descriptor: FixedRoutingShardDescriptor | None, recent: float | None) -> None:
-        if progress is None:
+        if branch_progress is None:
             return
         elapsed = max(0.0, clock() - started)
         rolling_mean = (
@@ -2772,7 +2775,7 @@ def prepare_fixed_routing_sharded(
             elapsed_seconds=elapsed,
         )
         _safe_progress(
-            progress,
+            branch_progress,
             FixedRoutingShardProgress(
                 phase=phase,
                 status=state,

@@ -146,21 +146,37 @@ def test_prepare_fixed_routing_reports_expired_deadline_before_tracing(
 
 
 def test_sharded_preparation_matches_complete_and_resumes_from_cache(
-    assignment_inputs, tmp_path
+    assignment_inputs, tmp_path, monkeypatch
 ):
     complete = prepare_fixed_routing(inputs=assignment_inputs, theta=1.0)
     config = FixedRoutingPreparationConfig(
         maximum_groups_per_shard=2,
+        progress_interval_seconds=0.01,
         cache_directory=tmp_path / "cache",
         checkpoint_directory=tmp_path / "checkpoint",
     )
     events = []
+    heartbeat_after_first_shard = threading.Event()
+    coordinator = threading.current_thread()
+    save_shard = sharded_module.save_fixed_routing_shard
+
+    def record_progress(event):
+        events.append(event)
+        if threading.current_thread() is not coordinator and event.completed_shards == 1:
+            heartbeat_after_first_shard.set()
+
+    def save_after_heartbeat(*, routing, shard, durable=True):
+        if shard.descriptor.shard_index == 1:
+            assert heartbeat_after_first_shard.wait(timeout=5.0)
+        return save_shard(routing=routing, shard=shard, durable=durable)
+
+    monkeypatch.setattr(sharded_module, "save_fixed_routing_shard", save_after_heartbeat)
 
     first = prepare_fixed_routing_sharded(
         inputs=assignment_inputs,
         theta=1.0,
         config=config,
-        progress=events.append,
+        progress=record_progress,
     )
     shards = [
         load_fixed_routing_shard(routing=first.routing, descriptor=descriptor)
@@ -182,6 +198,8 @@ def test_sharded_preparation_matches_complete_and_resumes_from_cache(
         rtol=1.0e-6,
         atol=1.0e-7,
     )
+    assert events[-1].phase == "preparation"
+    assert events[-1].status == "completed"
     assert [event.completed_shards for event in events] == sorted(
         event.completed_shards for event in events
     )
