@@ -41,7 +41,7 @@ requests the short-lived publishing identity.
 2. Tag that commit with the package version, for example `v1.0.0`. Create a
    GitHub Release for the tag and keep it a draft until ready to upload.
 3. Publish the GitHub Release as a regular release. The
-   [publish workflow](../.github/workflows/publish-pypi.yml) reruns the entire
+   [publish workflow](../.github/workflows/publish.yml) reruns the entire
    tox matrix on the tagged commit. It also checks that the tag matches the
    package version, builds a wheel and source distribution, and verifies both
    with `twine check --strict`. It sends only those verified artifacts to

@@ -44,3 +44,4 @@ docs/source/examples/geneva_gtfs/pre_processing/results/structural_zeros/resolve
 benchmarks/tpg_operator_cache/
 /jedtests/*-benchmark-*
 *.npz
+/dist
