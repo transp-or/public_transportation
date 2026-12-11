@@ -1,0 +1,753 @@
+diff --git a/tests/README.md b/tests/README.md
+new file mode 100644
+index 0000000..2e9f5db
+--- /dev/null
++++ b/tests/README.md
+@@ -0,0 +1,23 @@
++# Deterministic tests
++
++The release test suite must check correctness rather than the speed of the
++machine on which it runs.
++
++- Use an injected logical clock for deadlines, elapsed-time calculations,
++  progress throttling and other time-dependent decisions. Test exact clock
++  boundaries explicitly.
++- Coordinate concurrent work with events, barriers or controlled futures,
++  not sleeps or assumptions about thread completion order. A generous
++  watchdog timeout may detect a hang; it must not be a performance target.
++  Always release synchronization gates on failure.
++- For periodic progress, explicitly drive the clock or keep the operation
++  active until the expected notification is received. Do not require a
++  particular number of real-time heartbeats during a finite computation.
++- Fix random seeds and control simulated hardware capacity when testing
++  resource-admission policies. Test legitimate variations in execution
++  strategies against the same mathematical result.
++- Compare numerical results with justified tolerances. Keep live hardware
++  performance measurements separate from correctness assertions; comparisons
++  against fixed, committed benchmark artifacts are reproducible.
++- Do not use retries to make a flaky correctness test pass. Identify and
++  remove the uncontrolled input or ordering assumption instead.
+diff --git a/tests/bayesian_estimation/test_construction_control.py b/tests/bayesian_estimation/test_construction_control.py
+index fe0aabc..44ef565 100644
+--- a/tests/bayesian_estimation/test_construction_control.py
++++ b/tests/bayesian_estimation/test_construction_control.py
+@@ -1,7 +1,7 @@
+ from __future__ import annotations
+ 
+ import threading
+-import time
++from concurrent.futures import ThreadPoolExecutor
+ 
+ import pytest
+ 
+@@ -169,22 +169,27 @@ def test_nonblocking_progress_does_not_wait_for_sink_io():
+ 
+     def blocking_sink(event):
+         started.set()
+-        release.wait(timeout=2.0)
++        release.wait()
+         events.append(event)
+ 
+     reporter = ConstructionProgressReporter(
+         ConstructionDeadline.unlimited(), blocking_sink, minimum_interval_seconds=0.0
+     )
+-    started_at = time.perf_counter()
+-    reporter.emit_nonblocking(
+-        phase=ConstructionPhase.SUPPORT_DISCOVERY,
+-        status="running",
+-        completed_units=1,
+-        total_units=2,
+-    )
+-    assert time.perf_counter() - started_at < 0.5
+-    assert started.wait(timeout=1.0)
+-    release.set()
++    # The producer must return while the sink is deliberately held open.
++    with ThreadPoolExecutor(max_workers=1) as executor:
++        future = executor.submit(
++            reporter.emit_nonblocking,
++            phase=ConstructionPhase.SUPPORT_DISCOVERY,
++            status="running",
++            completed_units=1,
++            total_units=2,
++        )
++        try:
++            assert started.wait(timeout=60)
++            future.result(timeout=60)
++            assert not events
++        finally:
++            release.set()
+     reporter.flush()
+     assert events and events[0]["completed_units"] == 1
+ 
+@@ -195,32 +200,39 @@ def test_nonblocking_progress_queue_is_bounded_and_drops_when_full():
+ 
+     def blocking_sink(_event):
+         started.set()
+-        release.wait(timeout=2.0)
++        release.wait()
+ 
+     reporter = ConstructionProgressReporter(
+         ConstructionDeadline.unlimited(), blocking_sink, minimum_interval_seconds=0.0
+     )
+-    reporter.emit_nonblocking(
+-        phase=ConstructionPhase.SUPPORT_DISCOVERY,
+-        status="running",
+-        force=True,
+-        completed_units=0,
+-        total_units=2,
+-    )
+-    assert started.wait(timeout=1.0)
+-    pending = reporter._sink_queue
+-    assert pending is not None
+-    assert pending.maxsize > 0
+-    for completed in range(pending.maxsize + 16):
++    def fill_queue():
+         reporter.emit_nonblocking(
+             phase=ConstructionPhase.SUPPORT_DISCOVERY,
+             status="running",
+             force=True,
+-            completed_units=completed + 1,
+-            total_units=pending.maxsize + 16,
++            completed_units=0,
++            total_units=2,
+         )
+-    assert reporter.reporting_failures > 0
+-    release.set()
++        assert started.wait(timeout=60)
++        pending = reporter._sink_queue
++        assert pending is not None
++        assert pending.maxsize > 0
++        for completed in range(pending.maxsize + 16):
++            reporter.emit_nonblocking(
++                phase=ConstructionPhase.SUPPORT_DISCOVERY,
++                status="running",
++                force=True,
++                completed_units=completed + 1,
++                total_units=pending.maxsize + 16,
++            )
++
++    with ThreadPoolExecutor(max_workers=1) as executor:
++        future = executor.submit(fill_queue)
++        try:
++            future.result(timeout=60)
++            assert reporter.reporting_failures > 0
++        finally:
++            release.set()
+     reporter.flush()
+ 
+ 
+@@ -269,7 +281,7 @@ def test_opaque_heartbeat_reports_subphase_without_inventing_eta():
+         details={"routing_phase": "routing_factory"},
+         interval_seconds=0.01,
+     ):
+-        assert heartbeat_received.wait(timeout=5.0)
++        assert heartbeat_received.wait(timeout=60)
+     assert events
+     assert all(event["phase"] == "routing_preparation" for event in events)
+     assert any(event["routing_phase"] == "routing_factory" for event in events)
+diff --git a/tests/bayesian_estimation/test_fixed_routing_inputs.py b/tests/bayesian_estimation/test_fixed_routing_inputs.py
+index 3959ec2..7147989 100644
+--- a/tests/bayesian_estimation/test_fixed_routing_inputs.py
++++ b/tests/bayesian_estimation/test_fixed_routing_inputs.py
+@@ -4,6 +4,7 @@ import json
+ import shutil
+ import threading
+ from dataclasses import replace
++from itertools import count
+ from pathlib import Path
+ 
+ import jax
+@@ -167,7 +168,7 @@ def test_sharded_preparation_matches_complete_and_resumes_from_cache(
+ 
+     def save_after_heartbeat(*, routing, shard, durable=True):
+         if shard.descriptor.shard_index == 1:
+-            assert heartbeat_after_first_shard.wait(timeout=5.0)
++            assert heartbeat_after_first_shard.wait(timeout=60)
+         return save_shard(routing=routing, shard=shard, durable=durable)
+ 
+     monkeypatch.setattr(sharded_module, "save_fixed_routing_shard", save_after_heartbeat)
+@@ -376,6 +377,12 @@ def test_parallel_detailed_profile_is_complete_ordered_and_cache_safe(
+     assignment_inputs, tmp_path, monkeypatch, parallel_worker_capacity
+ ):
+     original = sharded_module.save_fixed_routing_shard
++    # Observe every work-group boundary with a logical clock, independently
++    # of the separately tested background heartbeat and throttle.
++    monkeypatch.setattr(
++        sharded_module._RoutingProgressHeartbeat, "start", lambda self: None
++    )
++    ticks = count()
+ 
+     later_shard_dispatched = threading.Event()
+     events = []
+@@ -384,7 +391,7 @@ def test_parallel_detailed_profile_is_complete_ordered_and_cache_safe(
+         # Keep shard 0 active until the coordinator has processed shard 1
+         # and dispatched shard 2.
+         if shard.descriptor.shard_index == 0:
+-            assert later_shard_dispatched.wait(timeout=10.0)
++            assert later_shard_dispatched.wait(timeout=60)
+         return original(routing=routing, shard=shard, durable=durable)
+ 
+     def record_progress(event):
+@@ -406,6 +413,7 @@ def test_parallel_detailed_profile_is_complete_ordered_and_cache_safe(
+         theta=1.0,
+         config=config,
+         progress=record_progress,
++        clock=lambda: float(next(ticks)),
+     )
+ 
+     diagnostics = result.shard_diagnostics
+@@ -430,7 +438,6 @@ def test_parallel_detailed_profile_is_complete_ordered_and_cache_safe(
+         phases = sum(getattr(diagnostic, name) for name in timing_names)
+         assert all(getattr(diagnostic, name) >= 0.0 for name in timing_names)
+         assert diagnostic.total_shard_seconds >= phases - 1.0e-6
+-        assert diagnostic.total_shard_seconds <= phases + 0.25
+         assert diagnostic.input_shapes
+         assert diagnostic.input_dtypes
+         assert diagnostic.output_shapes
+@@ -492,9 +499,10 @@ def test_parallel_detailed_profile_is_complete_ordered_and_cache_safe(
+     assert [event.shard_index for event in persisted] == sorted(
+         event.shard_index for event in persisted
+     )
+-    # The progress contract now includes one planning event and explicit
+-    # tracing/lowering/compilation phase observations before shard events.
+-    assert len(events) <= 3 * result.routing.num_shards + 10
++    # All shard boundaries are observable with the logical clock.
++    assert {event.shard_index for event in persisted} == set(
++        range(result.routing.num_shards)
++    )
+ 
+     cached_events = []
+     cached = prepare_fixed_routing_sharded(
+@@ -771,7 +779,8 @@ def test_batched_deadline_and_temporary_memory_admission(
+             cache_directory=tmp_path / "deadline-cache",
+             checkpoint_directory=tmp_path / "deadline-checkpoint",
+         ),
+-        absolute_deadline=sharded_module.perf_counter() + 2.0,
++        absolute_deadline=2.0,
++        clock=lambda: 0.0,
+     )
+     assert deadline.status == "deadline_reached"
+     assert deadline.completed_shards == 0
+@@ -913,7 +922,8 @@ def test_parallel_predictive_deadline_guard_prevents_dispatch(
+             cache_directory=tmp_path / "cache",
+             checkpoint_directory=tmp_path / "checkpoint",
+         ),
+-        absolute_deadline=sharded_module.perf_counter() + 1.0,
++        absolute_deadline=1.0,
++        clock=lambda: 0.0,
+         progress=events.append,
+     )
+ 
+diff --git a/tests/bayesian_estimation/test_fixed_routing_measurement_operator.py b/tests/bayesian_estimation/test_fixed_routing_measurement_operator.py
+index 160f4c0..77235f1 100644
+--- a/tests/bayesian_estimation/test_fixed_routing_measurement_operator.py
++++ b/tests/bayesian_estimation/test_fixed_routing_measurement_operator.py
+@@ -5,11 +5,11 @@ import json
+ import math
+ import os
+ import shutil
+-import time
+ import weakref
+ from dataclasses import asdict, replace
++from itertools import count
+ from pathlib import Path
+-from time import perf_counter
++from threading import Event
+ 
+ import jax
+ import jax.numpy as jnp
+@@ -17,6 +17,7 @@ import numpy as np
+ import pytest
+ 
+ import public_transportation.inference.fixed_routing_sharded_builder as sharded_builder
++import public_transportation.inference.sharded_matrix_free_operator as matrix_free_module
+ import public_transportation.inference.fixed_routing_origin_support as origin_support
+ 
+ from public_transportation.assignment import AssignmentConfig
+@@ -186,8 +187,13 @@ def test_dense_operator_matches_fixed_loader_and_scaling(all_free_operator, scal
+ 
+ 
+ def test_sharded_matrix_free_products_match_complete_operator(
+-    all_free_operator, tmp_path
++    all_free_operator, tmp_path, monkeypatch
+ ):
++    monkeypatch.setattr(matrix_free_module.os, "cpu_count", lambda: 4)
++    # Logical ticks, not measured wall time, drive the deadline guards.
++    ticks = count()
++    clock = lambda: float(next(ticks))
++    monkeypatch.setattr(matrix_free_module, "perf_counter", clock)
+     inputs, _, spec, complete_operator = all_free_operator
+     num_od = int(inputs.od_origin_node.shape[0])
+     layout = ODParameterLayout(
+@@ -278,7 +284,7 @@ def test_sharded_matrix_free_products_match_complete_operator(
+     operator.progress_callback = predictive_progress.append
+     operator.initial_predicted_batch_seconds = 10.0
+     operator._predicted_batch_seconds.clear()
+-    operator.absolute_deadline = perf_counter() + 1.0
++    operator.absolute_deadline = clock() + 5.0
+     with pytest.raises(ShardedOperatorProductInterrupted) as interrupted:
+         operator.matvec(np.asarray(demand))
+     assert interrupted.value.completed_shards == 0
+@@ -352,7 +358,7 @@ def test_sharded_matrix_free_products_match_complete_operator(
+         if event.phase == "batch_accumulated" and event.completed_shards == 2:
+             assert event.recent_batch_seconds is not None
+             concurrent_deadline.absolute_deadline = (
+-                perf_counter() + 0.25 * event.recent_batch_seconds
++                clock() + 0.25 * event.recent_batch_seconds
+             )
+ 
+     concurrent_deadline = ShardedMatrixFreeFixedRoutingMeasurementOperator(
+@@ -1230,14 +1236,31 @@ def test_parallel_publication_is_canonical_when_workers_finish_out_of_order(
+     all_free_operator, tmp_path, monkeypatch
+ ):
+     original = sharded_builder._construct_measurement_shard
++    real_wait = sharded_builder.wait
++    release_first = Event()
++    first_wait = True
+ 
+     def delayed(**kwargs):
+-        position = kwargs["identity"].storage_shard
+-        if position == 0:
+-            time.sleep(0.05)
++        if kwargs["identity"].storage_shard == 0:
++            assert release_first.wait(timeout=60), "later shard did not complete"
+         return original(**kwargs)
+ 
++    def wait_for_later_first(futures, **kwargs):
++        nonlocal first_wait
++        if first_wait:
++            first_wait = False
++            first, second = tuple(futures)
++            try:
++                done, pending = real_wait((second,), timeout=60)
++                assert done == {second}, "later shard did not complete"
++                assert not first.done()
++                return done, pending | {first}
++            finally:
++                release_first.set()
++        return real_wait(futures, **kwargs)
++
+     monkeypatch.setattr(sharded_builder, "_construct_measurement_shard", delayed)
++    monkeypatch.setattr(sharded_builder, "wait", wait_for_later_first)
+     published = []
+     result = _parallel_builder_case(
+         all_free_operator,
+diff --git a/tests/bayesian_estimation/test_parallel_routing_executor.py b/tests/bayesian_estimation/test_parallel_routing_executor.py
+index 100a3e7..ba3a04d 100644
+--- a/tests/bayesian_estimation/test_parallel_routing_executor.py
++++ b/tests/bayesian_estimation/test_parallel_routing_executor.py
+@@ -2,8 +2,7 @@ from __future__ import annotations
+ 
+ from pathlib import Path
+ from tempfile import TemporaryDirectory
+-from threading import Lock
+-from time import sleep
++from threading import Barrier, Lock
+ 
+ import numpy as np
+ import pytest
+@@ -122,11 +121,12 @@ def test_parallel_all_work_matches_existing_exact_forward_and_reverse():
+             )
+ 
+ 
+-class _SlowAdditiveOperator:
++class _AdditiveOperator:
+     assignment_fingerprint = "fake-problem"
+ 
+-    def __init__(self):
++    def __init__(self, *, synchronize=False):
+         self.lock = Lock()
++        self.barrier = Barrier(2) if synchronize else None
+         self.active = 0
+         self.peak_active = 0
+ 
+@@ -134,7 +134,8 @@ class _SlowAdditiveOperator:
+         with self.lock:
+             self.active += 1
+             self.peak_active = max(self.peak_active, self.active)
+-        sleep(0.02)
++        if self.barrier is not None:
++            self.barrier.wait(timeout=60)
+         with self.lock:
+             self.active -= 1
+         return np.asarray(vector) * len(destination_group_indices)
+@@ -143,7 +144,7 @@ class _SlowAdditiveOperator:
+     partial_rmatvec = _run
+ 
+ 
+-class _FailingOperator(_SlowAdditiveOperator):
++class _FailingOperator(_AdditiveOperator):
+     def _run(self, vector, destination_group_indices, **kwargs):
+         if 3 in destination_group_indices:
+             raise RuntimeError("deliberate worker failure")
+@@ -171,8 +172,9 @@ def _fake_plan():
+     )
+ 
+ 
+-def test_persistent_workers_run_in_parallel_reuse_pool_and_close_cleanly():
+-    operator = _SlowAdditiveOperator()
++def test_persistent_workers_run_in_parallel_reuse_pool_and_close_cleanly(monkeypatch):
++    monkeypatch.setattr("os.cpu_count", lambda: 4)
++    operator = _AdditiveOperator(synchronize=True)
+     executor = PersistentParallelRoutingExecutor(
+         operator=operator,
+         microshard_plan=_fake_plan(),
+@@ -180,15 +182,18 @@ def test_persistent_workers_run_in_parallel_reuse_pool_and_close_cleanly():
+             worker_count=4, supported_group_batch_sizes=(1,)
+         ),
+     )
+-    first = executor.execute("matvec", np.ones(2))
+-    second = executor.execute("matvec", np.ones(2))
+-    assert operator.peak_active >= 2
+-    assert len(first.worker_thread_ids) >= 2
+-    assert set(second.worker_thread_ids).issubset(
+-        set(first.worker_thread_ids) | set(second.worker_thread_ids)
+-    )
+-    np.testing.assert_array_equal(first.value, np.full(2, 8.0))
+-    executor.close()
++    try:
++        first = executor.execute("matvec", np.ones(2))
++        pool = executor._pool
++        second = executor.execute("matvec", np.ones(2))
++        assert executor._pool is pool
++        assert operator.peak_active >= 2
++        assert len(first.worker_thread_ids) >= 2
++        assert len(second.worker_thread_ids) >= 2
++        np.testing.assert_array_equal(first.value, np.full(2, 8.0))
++        np.testing.assert_array_equal(second.value, np.full(2, 8.0))
++    finally:
++        executor.close()
+     assert executor.closed
+     executor.close()
+     with pytest.raises(RuntimeError, match="closed"):
+@@ -197,7 +202,7 @@ def test_persistent_workers_run_in_parallel_reuse_pool_and_close_cleanly():
+ 
+ def test_cancellation_is_checked_at_dynamic_batch_boundaries():
+     executor = PersistentParallelRoutingExecutor(
+-        operator=_SlowAdditiveOperator(),
++        operator=_AdditiveOperator(),
+         microshard_plan=_fake_plan(),
+         config=ParallelRoutingExecutorConfig(
+             worker_count=2, supported_group_batch_sizes=(1,)
+diff --git a/tests/bayesian_estimation/test_scheduled_reference_operator.py b/tests/bayesian_estimation/test_scheduled_reference_operator.py
+index a0bfac3..6a1eb47 100644
+--- a/tests/bayesian_estimation/test_scheduled_reference_operator.py
++++ b/tests/bayesian_estimation/test_scheduled_reference_operator.py
+@@ -4,7 +4,6 @@ import hashlib
+ import json
+ import math
+ import shutil
+-import time
+ from concurrent.futures import ThreadPoolExecutor
+ from dataclasses import replace
+ from pathlib import Path
+@@ -1850,6 +1849,38 @@ def test_activation_reuses_temporal_fragment_after_finalization_stop(
+     assert assembly_progress[0]["predicted_remaining_seconds"] is not None
+ 
+ 
++def test_temporal_assembly_heartbeat_worker_reports_while_operation_is_active():
++    # Keep the operation active until the actual worker has reported twice;
++    # the wait timeout is only a watchdog for a broken worker.
++    from threading import Event
++
++    events = []
++    received = Event()
++
++    def record(event):
++        events.append(event)
++        if len(events) >= 2:
++            received.set()
++
++    reporter = ConstructionProgressReporter(
++        ConstructionDeadline.unlimited(),
++        record,
++        minimum_interval_seconds=0.01,
++    )
++    heartbeat = temporal_builder_module._TemporalAssemblyHeartbeat(
++        reporter=reporter, checkpoint_directory=None, total_units=1
++    )
++    heartbeat.begin_unit(key="shard", position=0)
++    heartbeat.begin_substep("load_sparse_shard")
++    with heartbeat:
++        assert received.wait(timeout=60), "heartbeat worker did not report"
++    reporter.flush()
++    assert len(events) >= 2
++    assert all(event["heartbeat"] for event in events)
++    assert all(event["active_substep"] == "load_sparse_shard" for event in events)
++    assert all(event["internal_eta_seconds"] is None for event in events)
++
++
+ def test_temporal_assembly_heartbeat_reports_inner_work_without_changing_artifacts(
+     artifacts, tmp_path, monkeypatch
+ ):
+@@ -1893,31 +1924,40 @@ def test_temporal_assembly_heartbeat_reports_inner_work_without_changing_artifac
+     )
+ 
+     last_shard_key = source.manifest.expected_shards[-1].key
+-    real_load_sparse_shard = temporal_builder_module.load_sparse_shard
+-    load_durations: dict[str, float] = {}
+-
+-    def slow_final_shard(path, **kwargs):
+-        shard_key = Path(path).stem
+-        started = time.perf_counter()
+-        if shard_key == last_shard_key:
+-            time.sleep(0.12)
+-        loaded = real_load_sparse_shard(path, **kwargs)
+-        load_durations[shard_key] = time.perf_counter() - started
+-        return loaded
+-
+-    monkeypatch.setattr(temporal_builder_module, "load_sparse_shard", slow_final_shard)
+-    monkeypatch.setattr(temporal_builder_module, "_TEMPORAL_PROGRESS_COUNTER_BATCH", 1)
+-    original_advance = temporal_builder_module._TemporalAssemblyHeartbeat.advance_to
+-
+-    def slow_counter_update(progress, completed):
++    heartbeat = temporal_builder_module._TemporalAssemblyHeartbeat
++    original_begin = heartbeat.begin_substep
++    original_advance = heartbeat.advance_to
++    now = 100.0
++
++    # Drive the real heartbeat emission at explicit logical ticks, while the
++    # real assembly code maintains its unit and substep state. No sleeping or
++    # assumptions about the background thread's scheduling are needed.
++    def clock():
++        return now
++
++    def tick(progress):
++        nonlocal now
++        now += 1.0
++        progress._emit_heartbeat()
++        progress.reporter.flush()
++
++    def begin_substep(progress, name, **kwargs):
++        original_begin(progress, name, **kwargs)
++        if kwargs.get("counter_total") != 0:
++            tick(progress)
++        if name == "load_sparse_shard":
++            tick(progress)
++
++    def advance_to(progress, completed):
+         original_advance(progress, completed)
+-        time.sleep(0.025)
++        if progress._counter_total:
++            tick(progress)
+ 
+-    monkeypatch.setattr(
+-        temporal_builder_module._TemporalAssemblyHeartbeat,
+-        "advance_to",
+-        slow_counter_update,
+-    )
++    monkeypatch.setattr(temporal_builder_module, "perf_counter", clock)
++    monkeypatch.setattr(heartbeat, "__enter__", lambda progress: progress)
++    monkeypatch.setattr(heartbeat, "begin_substep", begin_substep)
++    monkeypatch.setattr(heartbeat, "advance_to", advance_to)
++    monkeypatch.setattr(temporal_builder_module, "_TEMPORAL_PROGRESS_COUNTER_BATCH", 1)
+     jsonl_path = tmp_path / "prepare.jsonl"
+ 
+     def append_jsonl(event):
+@@ -1925,9 +1965,10 @@ def test_temporal_assembly_heartbeat_reports_inner_work_without_changing_artifac
+             output.write(json.dumps(event, allow_nan=False) + "\n")
+ 
+     reporter = ConstructionProgressReporter(
+-        ConstructionDeadline.unlimited(),
++        ConstructionDeadline.unlimited(clock=clock),
+         append_jsonl,
+         minimum_interval_seconds=0.01,
++        clock=clock,
+     )
+     assembled = _finalize_temporal_blocks(
+         construction=source,
+@@ -1973,13 +2014,9 @@ def test_temporal_assembly_heartbeat_reports_inner_work_without_changing_artifac
+     assert [event["operation_elapsed_seconds"] for event in final_heartbeats] == sorted(
+         event["operation_elapsed_seconds"] for event in final_heartbeats
+     )
+-    ordinary_loads = [
+-        duration for key, duration in load_durations.items() if key != last_shard_key
+-    ]
+-    if ordinary_loads:
+-        assert load_durations[last_shard_key] > max(ordinary_loads) + 0.05
+-    else:
+-        assert load_durations[last_shard_key] >= 0.12
++    assert final_heartbeats[1]["operation_elapsed_seconds"] > (
++        final_heartbeats[0]["operation_elapsed_seconds"]
++    )
+ 
+     grouping_events = [
+         event
+diff --git a/tests/block_coordinate/test_scheduling.py b/tests/block_coordinate/test_scheduling.py
+index 7ef374c..b0111d5 100644
+--- a/tests/block_coordinate/test_scheduling.py
++++ b/tests/block_coordinate/test_scheduling.py
+@@ -88,7 +88,7 @@ def test_parallel_construction_uses_bounded_workers_and_preserves_order() -> Non
+     def factory(block):
+         with lock:
+             threads.add(get_ident())
+-        barrier.wait(timeout=2.0)
++        barrier.wait(timeout=60)
+         return ColumnSelectedLinearOperator(np_operator, block.free_column_indices)
+ 
+     from public_transportation.inference.linear_operator import DenseLinearOperator
+diff --git a/tests/block_coordinate/test_support_preflight.py b/tests/block_coordinate/test_support_preflight.py
+index 9a197ae..d6477aa 100644
+--- a/tests/block_coordinate/test_support_preflight.py
++++ b/tests/block_coordinate/test_support_preflight.py
+@@ -337,6 +337,7 @@ def test_resource_limits_return_valid_partial_results(setup, budget, status):
+             mode=SupportPreflightMode.STREAMING_EXACT_SUPPORT,
+             budget=budget,
+         ),
++        clock=StepClock(),
+     )
+     assert result.status is status
+     assert result.reason
+@@ -751,6 +752,7 @@ def test_production_selected_block_matches_complete_operator_and_reuses_cache(
+         provenance=provenance,
+         config=config,
+         progress=selected_progress.append,
++        clock=StepClock(),
+     )
+     import public_transportation.inference.block_coordinate.fixed_routing_selected_block_builder as builder_module
+ 
+diff --git a/tests/case_study/test_direct_scheduled_case_template.py b/tests/case_study/test_direct_scheduled_case_template.py
+index e711f12..c3ffd6e 100644
+--- a/tests/case_study/test_direct_scheduled_case_template.py
++++ b/tests/case_study/test_direct_scheduled_case_template.py
+@@ -5,7 +5,7 @@ import json
+ import runpy
+ import shutil
+ import sys
+-import time
++from threading import Event
+ from pathlib import Path
+ 
+ import pytest
+@@ -248,7 +248,6 @@ def test_check_writes_initial_progress_before_slow_context_loading(tmp_path: Pat
+             assert progress_path.is_file()
+             first = json.loads(progress_path.read_text(encoding="utf-8").splitlines()[0])
+             observed["first"] = first["event"]
+-            time.sleep(0.01)
+             return original_load_context(root, **kwargs)
+ 
+         check_globals["load_context"] = delayed_load_context
+@@ -305,10 +304,21 @@ def test_stage_progress_heartbeats_do_not_fabricate_work_or_eta(tmp_path: Path)
+         namespace = runpy.run_path(str(case / "run_case.py"), run_name="heartbeat_test")
+         settings = namespace["CaseSettings"].load(case)
+         progress = namespace["_StageProgress"](settings, "heartbeat")
++        received = Event()
++        sink = progress.sink
++
++        def record(event):
++            sink(event)
++            if event.get("heartbeat") and event.get("phase") == "mapping_construction":
++                received.set()
++
++        progress.sink = record
+         progress.start()
+-        progress.phase_started("mapping_construction", "mapping_construction")
+-        time.sleep(0.03)
+-        progress.finish("completed")
++        try:
++            progress.phase_started("mapping_construction", "mapping_construction")
++            assert received.wait(timeout=60), "heartbeat worker did not report"
++        finally:
++            progress.finish("completed")
+     finally:
+         sys.path.remove(str(case))
+ 
+diff --git a/tests/gravity/test_direct_scheduled_gravity_validation.py b/tests/gravity/test_direct_scheduled_gravity_validation.py
+index 958fe97..4de47a3 100644
+--- a/tests/gravity/test_direct_scheduled_gravity_validation.py
++++ b/tests/gravity/test_direct_scheduled_gravity_validation.py
+@@ -27,7 +27,8 @@ def _run(cache_directory: Path, *, require_reuse: bool) -> dict[str, object]:
+         check=True,
+         capture_output=True,
+         text=True,
+-        timeout=120,
++        # Watchdog only; runtime is not an acceptance criterion.
++        timeout=600,
+     )
+     summary_line = next(
+         line for line in completed.stdout.splitlines() if line.startswith("SUMMARY ")
+diff --git a/tests/gravity/test_phase3_estimator.py b/tests/gravity/test_phase3_estimator.py
+index f091e41..aeb32d6 100644
+--- a/tests/gravity/test_phase3_estimator.py
++++ b/tests/gravity/test_phase3_estimator.py
+@@ -876,6 +876,13 @@ def test_deadline_after_valid_iteration_resumes_to_uninterrupted_result(tmp_path
+ def test_auto_strategy_reports_bounded_preflight_and_is_deterministic():
+     with jax.enable_x64():
+         problem, layout, _ = setup_problem()
++        class Clock:
++            value = 0.0
++
++            def __call__(self):
++                self.value += 1.0
++                return self.value
++
+         results = [
+             estimate_gravity_model(
+                 problem=problem,
+@@ -883,6 +890,7 @@ def test_auto_strategy_reports_bounded_preflight_and_is_deterministic():
+                 initial_raw_parameters=np.zeros(3),
+                 config=GravityEstimatorConfig(maximum_iterations=20),
+                 execution=GravityExecutionPolicy(gradient_strategy="auto"),
++                clock=Clock(),
+             )
+             for _ in range(2)
+         ]
+diff --git a/tests/preprocessing/test_structural_zero_progress.py b/tests/preprocessing/test_structural_zero_progress.py
+index 9b79954..630e231 100644
+--- a/tests/preprocessing/test_structural_zero_progress.py
++++ b/tests/preprocessing/test_structural_zero_progress.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import io
++from itertools import count
+ 
+ import pytest
+ 
+@@ -81,7 +82,12 @@ def test_disabled_tqdm_adapter_emits_nothing() -> None:
+     assert stream.getvalue() == ""
+ 
+ 
+-def test_large_loop_count_throttle_emits_bounded_updates() -> None:
++def test_large_loop_count_throttle_emits_bounded_updates(monkeypatch) -> None:
++    # The count threshold is independent of the time threshold.
++    monkeypatch.setattr(
++        "public_transportation.preprocessing.structural_zeros.progress.perf_counter",
++        lambda: 0.0,
++    )
+     events = []
+     emitter = ProgressEmitter(events.append, phase="large", total=250)
+     emitter.start()
+@@ -90,7 +96,31 @@ def test_large_loop_count_throttle_emits_bounded_updates() -> None:
+     assert [event.completed for event in events] == list(range(0, 251, 25))
+ 
+ 
+-def test_progress_emitter_uses_shared_eta_and_suppresses_sink_failures() -> None:
++def test_large_loop_time_throttle_uses_logical_clock(monkeypatch) -> None:
++    now = 0.0
++    monkeypatch.setattr(
++        "public_transportation.preprocessing.structural_zeros.progress.perf_counter",
++        lambda: now,
++    )
++    events = []
++    emitter = ProgressEmitter(
++        events.append, phase="large", total=250, progress_interval_seconds=10.0
++    )
++    emitter.start()
++    now = 9.0
++    emitter.update(1)
++    assert [event.completed for event in events] == [0]
++    now = 10.0
++    emitter.update(2)
++    assert [event.completed for event in events] == [0, 2]
++
++
++def test_progress_emitter_uses_shared_eta_and_suppresses_sink_failures(monkeypatch) -> None:
++    ticks = count()
++    monkeypatch.setattr(
++        "public_transportation.preprocessing.structural_zeros.progress.perf_counter",
++        lambda: float(next(ticks)),
++    )
+     events: list[StructuralZeroProgress] = []
+     emitter = ProgressEmitter(events.append, phase="large", total=4)
+     emitter.start()

@@ -4,7 +4,6 @@ import hashlib
 import json
 import math
 import shutil
-import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -1850,6 +1849,38 @@ def test_activation_reuses_temporal_fragment_after_finalization_stop(
     assert assembly_progress[0]["predicted_remaining_seconds"] is not None
 
 
+def test_temporal_assembly_heartbeat_worker_reports_while_operation_is_active():
+    # Keep the operation active until the actual worker has reported twice;
+    # the wait timeout is only a watchdog for a broken worker.
+    from threading import Event
+
+    events = []
+    received = Event()
+
+    def record(event):
+        events.append(event)
+        if len(events) >= 2:
+            received.set()
+
+    reporter = ConstructionProgressReporter(
+        ConstructionDeadline.unlimited(),
+        record,
+        minimum_interval_seconds=0.01,
+    )
+    heartbeat = temporal_builder_module._TemporalAssemblyHeartbeat(
+        reporter=reporter, checkpoint_directory=None, total_units=1
+    )
+    heartbeat.begin_unit(key="shard", position=0)
+    heartbeat.begin_substep("load_sparse_shard")
+    with heartbeat:
+        assert received.wait(timeout=60), "heartbeat worker did not report"
+    reporter.flush()
+    assert len(events) >= 2
+    assert all(event["heartbeat"] for event in events)
+    assert all(event["active_substep"] == "load_sparse_shard" for event in events)
+    assert all(event["internal_eta_seconds"] is None for event in events)
+
+
 def test_temporal_assembly_heartbeat_reports_inner_work_without_changing_artifacts(
     artifacts, tmp_path, monkeypatch
 ):
@@ -1893,31 +1924,40 @@ def test_temporal_assembly_heartbeat_reports_inner_work_without_changing_artifac
     )
 
     last_shard_key = source.manifest.expected_shards[-1].key
-    real_load_sparse_shard = temporal_builder_module.load_sparse_shard
-    load_durations: dict[str, float] = {}
+    heartbeat = temporal_builder_module._TemporalAssemblyHeartbeat
+    original_begin = heartbeat.begin_substep
+    original_advance = heartbeat.advance_to
+    now = 100.0
 
-    def slow_final_shard(path, **kwargs):
-        shard_key = Path(path).stem
-        started = time.perf_counter()
-        if shard_key == last_shard_key:
-            time.sleep(0.12)
-        loaded = real_load_sparse_shard(path, **kwargs)
-        load_durations[shard_key] = time.perf_counter() - started
-        return loaded
+    # Drive the real heartbeat emission at explicit logical ticks, while the
+    # real assembly code maintains its unit and substep state. No sleeping or
+    # assumptions about the background thread's scheduling are needed.
+    def clock():
+        return now
 
-    monkeypatch.setattr(temporal_builder_module, "load_sparse_shard", slow_final_shard)
-    monkeypatch.setattr(temporal_builder_module, "_TEMPORAL_PROGRESS_COUNTER_BATCH", 1)
-    original_advance = temporal_builder_module._TemporalAssemblyHeartbeat.advance_to
+    def tick(progress):
+        nonlocal now
+        now += 1.0
+        progress._emit_heartbeat()
+        progress.reporter.flush()
 
-    def slow_counter_update(progress, completed):
+    def begin_substep(progress, name, **kwargs):
+        original_begin(progress, name, **kwargs)
+        if kwargs.get("counter_total") != 0:
+            tick(progress)
+        if name == "load_sparse_shard":
+            tick(progress)
+
+    def advance_to(progress, completed):
         original_advance(progress, completed)
-        time.sleep(0.025)
+        if progress._counter_total:
+            tick(progress)
 
-    monkeypatch.setattr(
-        temporal_builder_module._TemporalAssemblyHeartbeat,
-        "advance_to",
-        slow_counter_update,
-    )
+    monkeypatch.setattr(temporal_builder_module, "perf_counter", clock)
+    monkeypatch.setattr(heartbeat, "__enter__", lambda progress: progress)
+    monkeypatch.setattr(heartbeat, "begin_substep", begin_substep)
+    monkeypatch.setattr(heartbeat, "advance_to", advance_to)
+    monkeypatch.setattr(temporal_builder_module, "_TEMPORAL_PROGRESS_COUNTER_BATCH", 1)
     jsonl_path = tmp_path / "prepare.jsonl"
 
     def append_jsonl(event):
@@ -1925,9 +1965,10 @@ def test_temporal_assembly_heartbeat_reports_inner_work_without_changing_artifac
             output.write(json.dumps(event, allow_nan=False) + "\n")
 
     reporter = ConstructionProgressReporter(
-        ConstructionDeadline.unlimited(),
+        ConstructionDeadline.unlimited(clock=clock),
         append_jsonl,
         minimum_interval_seconds=0.01,
+        clock=clock,
     )
     assembled = _finalize_temporal_blocks(
         construction=source,
@@ -1973,13 +2014,9 @@ def test_temporal_assembly_heartbeat_reports_inner_work_without_changing_artifac
     assert [event["operation_elapsed_seconds"] for event in final_heartbeats] == sorted(
         event["operation_elapsed_seconds"] for event in final_heartbeats
     )
-    ordinary_loads = [
-        duration for key, duration in load_durations.items() if key != last_shard_key
-    ]
-    if ordinary_loads:
-        assert load_durations[last_shard_key] > max(ordinary_loads) + 0.05
-    else:
-        assert load_durations[last_shard_key] >= 0.12
+    assert final_heartbeats[1]["operation_elapsed_seconds"] > (
+        final_heartbeats[0]["operation_elapsed_seconds"]
+    )
 
     grouping_events = [
         event

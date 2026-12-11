@@ -27,7 +27,8 @@ def _run(cache_directory: Path, *, require_reuse: bool) -> dict[str, object]:
         check=True,
         capture_output=True,
         text=True,
-        timeout=120,
+        # Watchdog only; runtime is not an acceptance criterion.
+        timeout=600,
     )
     summary_line = next(
         line for line in completed.stdout.splitlines() if line.startswith("SUMMARY ")

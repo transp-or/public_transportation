@@ -4,6 +4,7 @@ import json
 import shutil
 import threading
 from dataclasses import replace
+from itertools import count
 from pathlib import Path
 
 import jax
@@ -167,7 +168,7 @@ def test_sharded_preparation_matches_complete_and_resumes_from_cache(
 
     def save_after_heartbeat(*, routing, shard, durable=True):
         if shard.descriptor.shard_index == 1:
-            assert heartbeat_after_first_shard.wait(timeout=5.0)
+            assert heartbeat_after_first_shard.wait(timeout=60)
         return save_shard(routing=routing, shard=shard, durable=durable)
 
     monkeypatch.setattr(sharded_module, "save_fixed_routing_shard", save_after_heartbeat)
@@ -376,6 +377,12 @@ def test_parallel_detailed_profile_is_complete_ordered_and_cache_safe(
     assignment_inputs, tmp_path, monkeypatch, parallel_worker_capacity
 ):
     original = sharded_module.save_fixed_routing_shard
+    # Observe every work-group boundary with a logical clock, independently
+    # of the separately tested background heartbeat and throttle.
+    monkeypatch.setattr(
+        sharded_module._RoutingProgressHeartbeat, "start", lambda self: None
+    )
+    ticks = count()
 
     later_shard_dispatched = threading.Event()
     events = []
@@ -384,7 +391,7 @@ def test_parallel_detailed_profile_is_complete_ordered_and_cache_safe(
         # Keep shard 0 active until the coordinator has processed shard 1
         # and dispatched shard 2.
         if shard.descriptor.shard_index == 0:
-            assert later_shard_dispatched.wait(timeout=10.0)
+            assert later_shard_dispatched.wait(timeout=60)
         return original(routing=routing, shard=shard, durable=durable)
 
     def record_progress(event):
@@ -406,6 +413,7 @@ def test_parallel_detailed_profile_is_complete_ordered_and_cache_safe(
         theta=1.0,
         config=config,
         progress=record_progress,
+        clock=lambda: float(next(ticks)),
     )
 
     diagnostics = result.shard_diagnostics
@@ -430,7 +438,6 @@ def test_parallel_detailed_profile_is_complete_ordered_and_cache_safe(
         phases = sum(getattr(diagnostic, name) for name in timing_names)
         assert all(getattr(diagnostic, name) >= 0.0 for name in timing_names)
         assert diagnostic.total_shard_seconds >= phases - 1.0e-6
-        assert diagnostic.total_shard_seconds <= phases + 0.25
         assert diagnostic.input_shapes
         assert diagnostic.input_dtypes
         assert diagnostic.output_shapes
@@ -492,9 +499,10 @@ def test_parallel_detailed_profile_is_complete_ordered_and_cache_safe(
     assert [event.shard_index for event in persisted] == sorted(
         event.shard_index for event in persisted
     )
-    # The progress contract now includes one planning event and explicit
-    # tracing/lowering/compilation phase observations before shard events.
-    assert len(events) <= 3 * result.routing.num_shards + 10
+    # All shard boundaries are observable with the logical clock.
+    assert {event.shard_index for event in persisted} == set(
+        range(result.routing.num_shards)
+    )
 
     cached_events = []
     cached = prepare_fixed_routing_sharded(
@@ -771,7 +779,8 @@ def test_batched_deadline_and_temporary_memory_admission(
             cache_directory=tmp_path / "deadline-cache",
             checkpoint_directory=tmp_path / "deadline-checkpoint",
         ),
-        absolute_deadline=sharded_module.perf_counter() + 2.0,
+        absolute_deadline=2.0,
+        clock=lambda: 0.0,
     )
     assert deadline.status == "deadline_reached"
     assert deadline.completed_shards == 0
@@ -913,7 +922,8 @@ def test_parallel_predictive_deadline_guard_prevents_dispatch(
             cache_directory=tmp_path / "cache",
             checkpoint_directory=tmp_path / "checkpoint",
         ),
-        absolute_deadline=sharded_module.perf_counter() + 1.0,
+        absolute_deadline=1.0,
+        clock=lambda: 0.0,
         progress=events.append,
     )
 

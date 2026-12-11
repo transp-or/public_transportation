@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -169,22 +169,27 @@ def test_nonblocking_progress_does_not_wait_for_sink_io():
 
     def blocking_sink(event):
         started.set()
-        release.wait(timeout=2.0)
+        release.wait()
         events.append(event)
 
     reporter = ConstructionProgressReporter(
         ConstructionDeadline.unlimited(), blocking_sink, minimum_interval_seconds=0.0
     )
-    started_at = time.perf_counter()
-    reporter.emit_nonblocking(
-        phase=ConstructionPhase.SUPPORT_DISCOVERY,
-        status="running",
-        completed_units=1,
-        total_units=2,
-    )
-    assert time.perf_counter() - started_at < 0.5
-    assert started.wait(timeout=1.0)
-    release.set()
+    # The producer must return while the sink is deliberately held open.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(
+            reporter.emit_nonblocking,
+            phase=ConstructionPhase.SUPPORT_DISCOVERY,
+            status="running",
+            completed_units=1,
+            total_units=2,
+        )
+        try:
+            assert started.wait(timeout=60)
+            future.result(timeout=60)
+            assert not events
+        finally:
+            release.set()
     reporter.flush()
     assert events and events[0]["completed_units"] == 1
 
@@ -195,32 +200,39 @@ def test_nonblocking_progress_queue_is_bounded_and_drops_when_full():
 
     def blocking_sink(_event):
         started.set()
-        release.wait(timeout=2.0)
+        release.wait()
 
     reporter = ConstructionProgressReporter(
         ConstructionDeadline.unlimited(), blocking_sink, minimum_interval_seconds=0.0
     )
-    reporter.emit_nonblocking(
-        phase=ConstructionPhase.SUPPORT_DISCOVERY,
-        status="running",
-        force=True,
-        completed_units=0,
-        total_units=2,
-    )
-    assert started.wait(timeout=1.0)
-    pending = reporter._sink_queue
-    assert pending is not None
-    assert pending.maxsize > 0
-    for completed in range(pending.maxsize + 16):
+    def fill_queue():
         reporter.emit_nonblocking(
             phase=ConstructionPhase.SUPPORT_DISCOVERY,
             status="running",
             force=True,
-            completed_units=completed + 1,
-            total_units=pending.maxsize + 16,
+            completed_units=0,
+            total_units=2,
         )
-    assert reporter.reporting_failures > 0
-    release.set()
+        assert started.wait(timeout=60)
+        pending = reporter._sink_queue
+        assert pending is not None
+        assert pending.maxsize > 0
+        for completed in range(pending.maxsize + 16):
+            reporter.emit_nonblocking(
+                phase=ConstructionPhase.SUPPORT_DISCOVERY,
+                status="running",
+                force=True,
+                completed_units=completed + 1,
+                total_units=pending.maxsize + 16,
+            )
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(fill_queue)
+        try:
+            future.result(timeout=60)
+            assert reporter.reporting_failures > 0
+        finally:
+            release.set()
     reporter.flush()
 
 
@@ -269,7 +281,7 @@ def test_opaque_heartbeat_reports_subphase_without_inventing_eta():
         details={"routing_phase": "routing_factory"},
         interval_seconds=0.01,
     ):
-        assert heartbeat_received.wait(timeout=5.0)
+        assert heartbeat_received.wait(timeout=60)
     assert events
     assert all(event["phase"] == "routing_preparation" for event in events)
     assert any(event["routing_phase"] == "routing_factory" for event in events)

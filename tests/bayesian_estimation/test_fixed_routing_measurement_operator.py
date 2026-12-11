@@ -5,11 +5,11 @@ import json
 import math
 import os
 import shutil
-import time
 import weakref
 from dataclasses import asdict, replace
+from itertools import count
 from pathlib import Path
-from time import perf_counter
+from threading import Event
 
 import jax
 import jax.numpy as jnp
@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 import public_transportation.inference.fixed_routing_sharded_builder as sharded_builder
+import public_transportation.inference.sharded_matrix_free_operator as matrix_free_module
 import public_transportation.inference.fixed_routing_origin_support as origin_support
 
 from public_transportation.assignment import AssignmentConfig
@@ -186,8 +187,13 @@ def test_dense_operator_matches_fixed_loader_and_scaling(all_free_operator, scal
 
 
 def test_sharded_matrix_free_products_match_complete_operator(
-    all_free_operator, tmp_path
+    all_free_operator, tmp_path, monkeypatch
 ):
+    monkeypatch.setattr(matrix_free_module.os, "cpu_count", lambda: 4)
+    # Logical ticks, not measured wall time, drive the deadline guards.
+    ticks = count()
+    clock = lambda: float(next(ticks))
+    monkeypatch.setattr(matrix_free_module, "perf_counter", clock)
     inputs, _, spec, complete_operator = all_free_operator
     num_od = int(inputs.od_origin_node.shape[0])
     layout = ODParameterLayout(
@@ -278,7 +284,7 @@ def test_sharded_matrix_free_products_match_complete_operator(
     operator.progress_callback = predictive_progress.append
     operator.initial_predicted_batch_seconds = 10.0
     operator._predicted_batch_seconds.clear()
-    operator.absolute_deadline = perf_counter() + 1.0
+    operator.absolute_deadline = clock() + 5.0
     with pytest.raises(ShardedOperatorProductInterrupted) as interrupted:
         operator.matvec(np.asarray(demand))
     assert interrupted.value.completed_shards == 0
@@ -352,7 +358,7 @@ def test_sharded_matrix_free_products_match_complete_operator(
         if event.phase == "batch_accumulated" and event.completed_shards == 2:
             assert event.recent_batch_seconds is not None
             concurrent_deadline.absolute_deadline = (
-                perf_counter() + 0.25 * event.recent_batch_seconds
+                clock() + 0.25 * event.recent_batch_seconds
             )
 
     concurrent_deadline = ShardedMatrixFreeFixedRoutingMeasurementOperator(
@@ -1230,14 +1236,31 @@ def test_parallel_publication_is_canonical_when_workers_finish_out_of_order(
     all_free_operator, tmp_path, monkeypatch
 ):
     original = sharded_builder._construct_measurement_shard
+    real_wait = sharded_builder.wait
+    release_first = Event()
+    first_wait = True
 
     def delayed(**kwargs):
-        position = kwargs["identity"].storage_shard
-        if position == 0:
-            time.sleep(0.05)
+        if kwargs["identity"].storage_shard == 0:
+            assert release_first.wait(timeout=60), "later shard did not complete"
         return original(**kwargs)
 
+    def wait_for_later_first(futures, **kwargs):
+        nonlocal first_wait
+        if first_wait:
+            first_wait = False
+            first, second = tuple(futures)
+            try:
+                done, pending = real_wait((second,), timeout=60)
+                assert done == {second}, "later shard did not complete"
+                assert not first.done()
+                return done, pending | {first}
+            finally:
+                release_first.set()
+        return real_wait(futures, **kwargs)
+
     monkeypatch.setattr(sharded_builder, "_construct_measurement_shard", delayed)
+    monkeypatch.setattr(sharded_builder, "wait", wait_for_later_first)
     published = []
     result = _parallel_builder_case(
         all_free_operator,

@@ -337,6 +337,7 @@ def test_resource_limits_return_valid_partial_results(setup, budget, status):
             mode=SupportPreflightMode.STREAMING_EXACT_SUPPORT,
             budget=budget,
         ),
+        clock=StepClock(),
     )
     assert result.status is status
     assert result.reason
@@ -751,6 +752,7 @@ def test_production_selected_block_matches_complete_operator_and_reuses_cache(
         provenance=provenance,
         config=config,
         progress=selected_progress.append,
+        clock=StepClock(),
     )
     import public_transportation.inference.block_coordinate.fixed_routing_selected_block_builder as builder_module
 

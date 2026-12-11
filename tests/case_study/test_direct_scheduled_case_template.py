@@ -5,7 +5,7 @@ import json
 import runpy
 import shutil
 import sys
-import time
+from threading import Event
 from pathlib import Path
 
 import pytest
@@ -248,7 +248,6 @@ def test_check_writes_initial_progress_before_slow_context_loading(tmp_path: Pat
             assert progress_path.is_file()
             first = json.loads(progress_path.read_text(encoding="utf-8").splitlines()[0])
             observed["first"] = first["event"]
-            time.sleep(0.01)
             return original_load_context(root, **kwargs)
 
         check_globals["load_context"] = delayed_load_context
@@ -305,10 +304,21 @@ def test_stage_progress_heartbeats_do_not_fabricate_work_or_eta(tmp_path: Path) 
         namespace = runpy.run_path(str(case / "run_case.py"), run_name="heartbeat_test")
         settings = namespace["CaseSettings"].load(case)
         progress = namespace["_StageProgress"](settings, "heartbeat")
+        received = Event()
+        sink = progress.sink
+
+        def record(event):
+            sink(event)
+            if event.get("heartbeat") and event.get("phase") == "mapping_construction":
+                received.set()
+
+        progress.sink = record
         progress.start()
-        progress.phase_started("mapping_construction", "mapping_construction")
-        time.sleep(0.03)
-        progress.finish("completed")
+        try:
+            progress.phase_started("mapping_construction", "mapping_construction")
+            assert received.wait(timeout=60), "heartbeat worker did not report"
+        finally:
+            progress.finish("completed")
     finally:
         sys.path.remove(str(case))
 

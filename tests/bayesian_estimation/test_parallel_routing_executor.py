@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock
-from time import sleep
+from threading import Barrier, Lock
 
 import numpy as np
 import pytest
@@ -122,11 +121,12 @@ def test_parallel_all_work_matches_existing_exact_forward_and_reverse():
             )
 
 
-class _SlowAdditiveOperator:
+class _AdditiveOperator:
     assignment_fingerprint = "fake-problem"
 
-    def __init__(self):
+    def __init__(self, *, synchronize=False):
         self.lock = Lock()
+        self.barrier = Barrier(2) if synchronize else None
         self.active = 0
         self.peak_active = 0
 
@@ -134,7 +134,8 @@ class _SlowAdditiveOperator:
         with self.lock:
             self.active += 1
             self.peak_active = max(self.peak_active, self.active)
-        sleep(0.02)
+        if self.barrier is not None:
+            self.barrier.wait(timeout=60)
         with self.lock:
             self.active -= 1
         return np.asarray(vector) * len(destination_group_indices)
@@ -143,7 +144,7 @@ class _SlowAdditiveOperator:
     partial_rmatvec = _run
 
 
-class _FailingOperator(_SlowAdditiveOperator):
+class _FailingOperator(_AdditiveOperator):
     def _run(self, vector, destination_group_indices, **kwargs):
         if 3 in destination_group_indices:
             raise RuntimeError("deliberate worker failure")
@@ -171,8 +172,9 @@ def _fake_plan():
     )
 
 
-def test_persistent_workers_run_in_parallel_reuse_pool_and_close_cleanly():
-    operator = _SlowAdditiveOperator()
+def test_persistent_workers_run_in_parallel_reuse_pool_and_close_cleanly(monkeypatch):
+    monkeypatch.setattr("os.cpu_count", lambda: 4)
+    operator = _AdditiveOperator(synchronize=True)
     executor = PersistentParallelRoutingExecutor(
         operator=operator,
         microshard_plan=_fake_plan(),
@@ -180,15 +182,18 @@ def test_persistent_workers_run_in_parallel_reuse_pool_and_close_cleanly():
             worker_count=4, supported_group_batch_sizes=(1,)
         ),
     )
-    first = executor.execute("matvec", np.ones(2))
-    second = executor.execute("matvec", np.ones(2))
-    assert operator.peak_active >= 2
-    assert len(first.worker_thread_ids) >= 2
-    assert set(second.worker_thread_ids).issubset(
-        set(first.worker_thread_ids) | set(second.worker_thread_ids)
-    )
-    np.testing.assert_array_equal(first.value, np.full(2, 8.0))
-    executor.close()
+    try:
+        first = executor.execute("matvec", np.ones(2))
+        pool = executor._pool
+        second = executor.execute("matvec", np.ones(2))
+        assert executor._pool is pool
+        assert operator.peak_active >= 2
+        assert len(first.worker_thread_ids) >= 2
+        assert len(second.worker_thread_ids) >= 2
+        np.testing.assert_array_equal(first.value, np.full(2, 8.0))
+        np.testing.assert_array_equal(second.value, np.full(2, 8.0))
+    finally:
+        executor.close()
     assert executor.closed
     executor.close()
     with pytest.raises(RuntimeError, match="closed"):
@@ -197,7 +202,7 @@ def test_persistent_workers_run_in_parallel_reuse_pool_and_close_cleanly():
 
 def test_cancellation_is_checked_at_dynamic_batch_boundaries():
     executor = PersistentParallelRoutingExecutor(
-        operator=_SlowAdditiveOperator(),
+        operator=_AdditiveOperator(),
         microshard_plan=_fake_plan(),
         config=ParallelRoutingExecutorConfig(
             worker_count=2, supported_group_batch_sizes=(1,)

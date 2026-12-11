@@ -876,6 +876,13 @@ def test_deadline_after_valid_iteration_resumes_to_uninterrupted_result(tmp_path
 def test_auto_strategy_reports_bounded_preflight_and_is_deterministic():
     with jax.enable_x64():
         problem, layout, _ = setup_problem()
+        class Clock:
+            value = 0.0
+
+            def __call__(self):
+                self.value += 1.0
+                return self.value
+
         results = [
             estimate_gravity_model(
                 problem=problem,
@@ -883,6 +890,7 @@ def test_auto_strategy_reports_bounded_preflight_and_is_deterministic():
                 initial_raw_parameters=np.zeros(3),
                 config=GravityEstimatorConfig(maximum_iterations=20),
                 execution=GravityExecutionPolicy(gradient_strategy="auto"),
+                clock=Clock(),
             )
             for _ in range(2)
         ]

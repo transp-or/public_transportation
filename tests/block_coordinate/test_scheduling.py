@@ -88,7 +88,7 @@ def test_parallel_construction_uses_bounded_workers_and_preserves_order() -> Non
     def factory(block):
         with lock:
             threads.add(get_ident())
-        barrier.wait(timeout=2.0)
+        barrier.wait(timeout=60)
         return ColumnSelectedLinearOperator(np_operator, block.free_column_indices)
 
     from public_transportation.inference.linear_operator import DenseLinearOperator

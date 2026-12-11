@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+from itertools import count
 
 import pytest
 
@@ -81,7 +82,12 @@ def test_disabled_tqdm_adapter_emits_nothing() -> None:
     assert stream.getvalue() == ""
 
 
-def test_large_loop_count_throttle_emits_bounded_updates() -> None:
+def test_large_loop_count_throttle_emits_bounded_updates(monkeypatch) -> None:
+    # The count threshold is independent of the time threshold.
+    monkeypatch.setattr(
+        "public_transportation.preprocessing.structural_zeros.progress.perf_counter",
+        lambda: 0.0,
+    )
     events = []
     emitter = ProgressEmitter(events.append, phase="large", total=250)
     emitter.start()
@@ -90,7 +96,31 @@ def test_large_loop_count_throttle_emits_bounded_updates() -> None:
     assert [event.completed for event in events] == list(range(0, 251, 25))
 
 
-def test_progress_emitter_uses_shared_eta_and_suppresses_sink_failures() -> None:
+def test_large_loop_time_throttle_uses_logical_clock(monkeypatch) -> None:
+    now = 0.0
+    monkeypatch.setattr(
+        "public_transportation.preprocessing.structural_zeros.progress.perf_counter",
+        lambda: now,
+    )
+    events = []
+    emitter = ProgressEmitter(
+        events.append, phase="large", total=250, progress_interval_seconds=10.0
+    )
+    emitter.start()
+    now = 9.0
+    emitter.update(1)
+    assert [event.completed for event in events] == [0]
+    now = 10.0
+    emitter.update(2)
+    assert [event.completed for event in events] == [0, 2]
+
+
+def test_progress_emitter_uses_shared_eta_and_suppresses_sink_failures(monkeypatch) -> None:
+    ticks = count()
+    monkeypatch.setattr(
+        "public_transportation.preprocessing.structural_zeros.progress.perf_counter",
+        lambda: float(next(ticks)),
+    )
     events: list[StructuralZeroProgress] = []
     emitter = ProgressEmitter(events.append, phase="large", total=4)
     emitter.start()
